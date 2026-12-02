@@ -66,9 +66,10 @@ func DefaultConfig() Config {
 
 // Cache wraps Redis client with convenience methods.
 type Cache struct {
-	client *redis.Client
-	prefix string
-	flight singleflight.Group
+	client       *redis.Client
+	prefix       string
+	stringFlight singleflight.Group
+	jsonFlight   singleflight.Group
 }
 
 // Open opens a Redis connection with default settings.
@@ -212,7 +213,7 @@ func (c *Cache) Remember(ctx context.Context, key string, ttl time.Duration, fn 
 	}
 
 	// Use singleflight to prevent cache stampede
-	v, err, _ := c.flight.Do(key, func() (any, error) {
+	v, err, _ := c.stringFlight.Do(key, func() (any, error) {
 		// Double-check cache after acquiring the flight
 		if val, err := c.client.Get(ctx, c.Key(key)).Result(); err == nil {
 			return val, nil
@@ -273,7 +274,7 @@ func (c *Cache) RememberJSON(ctx context.Context, key string, ttl time.Duration,
 	// stored JSON bytes so each caller unmarshals into its own dest:
 	// exactly one Marshal of the fn result (for storage) and one Unmarshal
 	// per caller, with no shared mutable dest inside the callback.
-	result, err, _ := c.flight.Do("json:"+key, func() (any, error) {
+	result, err, _ := c.jsonFlight.Do(key, func() (any, error) {
 		// Double-check cache
 		if data, err := c.client.Get(ctx, c.Key(key)).Bytes(); err == nil {
 			return data, nil
