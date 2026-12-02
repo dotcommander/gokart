@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"math/rand"
@@ -37,9 +38,9 @@ func ShouldRetryHTTP(resp *http.Response, err error) bool {
 	return false
 }
 
-// RetryTransport is an explicit RoundTripper that retries using the
-// client request as-is. The caller must supply a replayable request
-// (clone per attempt) — this wrapper does not buffer bodies.
+// RetryTransport retries transient failures for an operation chosen by the caller.
+// Each retry clones the request and obtains a fresh body through GetBody.
+// A request with a nonempty body and no GetBody is attempted once.
 type RetryTransport struct {
 	Next       http.RoundTripper
 	Attempts   int
@@ -81,13 +82,14 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	next := t.next()
 	ctx := req.Context()
 	var err error
+	attemptReq := req
 	for attempt := 1; attempt <= attempts; attempt++ {
 		var resp *http.Response
-		resp, err = next.RoundTrip(req)
+		resp, err = next.RoundTrip(attemptReq)
 		if err == nil && resp != nil && !ShouldRetryHTTP(resp, nil) {
 			return resp, nil
 		}
-		if attempt == attempts {
+		if attempt == attempts || req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {
 			return resp, err
 		}
 		if resp != nil && resp.Body != nil {
@@ -111,6 +113,14 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		if err := t.sleep(ctx, time.Duration(base*jitter)); err != nil {
 			return nil, err
+		}
+		attemptReq = req.Clone(ctx)
+		if req.Body != nil && req.Body != http.NoBody {
+			body, bodyErr := req.GetBody()
+			if bodyErr != nil {
+				return nil, fmt.Errorf("retry transport: recreate request body: %w", bodyErr)
+			}
+			attemptReq.Body = body
 		}
 	}
 	return nil, err

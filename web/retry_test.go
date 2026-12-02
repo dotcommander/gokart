@@ -95,3 +95,99 @@ func TestRetryTransportHonorsContextCancel(t *testing.T) {
 		t.Fatal("want context error")
 	}
 }
+
+func TestRetryTransportReplaysRequestBody(t *testing.T) {
+	t.Parallel()
+	req, err := http.NewRequest(http.MethodPost, "http://example.com", strings.NewReader("payload"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	rt := &web.RetryTransport{
+		Attempts: 3,
+		Sleep:    func(context.Context, time.Duration) error { return nil },
+		Next: roundTripFunc(func(attempt *http.Request) (*http.Response, error) {
+			calls++
+			if calls > 1 && attempt == req {
+				t.Error("retry reused the original request")
+			}
+			body, err := io.ReadAll(attempt.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := attempt.Body.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if string(body) != "payload" {
+				t.Errorf("attempt %d payload = %q", calls, body)
+			}
+			status := http.StatusServiceUnavailable
+			if calls == 3 {
+				status = http.StatusOK
+			}
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("response"))}, nil
+		}),
+	}
+	resp, err := rt.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if calls != 3 || resp.StatusCode != http.StatusOK {
+		t.Fatalf("calls = %d, status = %d", calls, resp.StatusCode)
+	}
+}
+
+func TestRetryTransportReturnsNonReplayableResponse(t *testing.T) {
+	t.Parallel()
+	req, err := http.NewRequest(http.MethodPost, "http://example.com", io.NopCloser(strings.NewReader("payload")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	rt := &web.RetryTransport{
+		Attempts: 3,
+		Sleep: func(context.Context, time.Duration) error {
+			t.Error("non-replayable request entered backoff")
+			return nil
+		},
+		Next: roundTripFunc(func(attempt *http.Request) (*http.Response, error) {
+			calls++
+			_ = attempt.Body.Close()
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader("retry later"))}, nil
+		}),
+	}
+	resp, err := rt.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || string(body) != "retry later" || calls != 1 {
+		t.Fatalf("calls = %d, body = %q, err = %v", calls, body, err)
+	}
+}
+
+func TestRetryTransportReturnsBodyReplayError(t *testing.T) {
+	t.Parallel()
+	req, err := http.NewRequest(http.MethodPost, "http://example.com", strings.NewReader("payload"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("replay failed")
+	req.GetBody = func() (io.ReadCloser, error) { return nil, boom }
+	calls := 0
+	rt := &web.RetryTransport{
+		Attempts: 2,
+		Sleep:    func(context.Context, time.Duration) error { return nil },
+		Next: roundTripFunc(func(attempt *http.Request) (*http.Response, error) {
+			calls++
+			_ = attempt.Body.Close()
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader("retry later"))}, nil
+		}),
+	}
+	resp, err := rt.RoundTrip(req)
+	if !errors.Is(err, boom) || resp != nil || calls != 1 {
+		t.Fatalf("calls = %d, response = %v, err = %v", calls, resp, err)
+	}
+}
