@@ -187,35 +187,22 @@ func classifyRenderedFiles(req addRequest, manifest *scaffoldManifest, paths []s
 }
 
 func (s *Service) applyAddChanges(ctx context.Context, req addRequest, plan *addPlan, output *addCommandOutput, runtime Runtime) error {
-	journal, applied, err := applyAddFileWrites(req, plan)
+	journal, err := applyAddFileWrites(req, plan)
 	if err != nil {
 		return err
 	}
-
-	depActions, err := journalDependencyFiles(req.Dir, journal)
+	err = journal.withDependencyFiles(func() error {
+		return s.addGoDependencies(ctx, req.Dir, plan.ToAdd, runtime, &output.Checks)
+	})
 	if err != nil {
-		err := rollbackWithError(fmt.Errorf("prepare dependency rollback: %w", err), applied, journal)
-		return wrapAddFlowError(err, ErrorScaffoldFailed)
+		return wrapAddFlowError(journal.rollbackWithError(fmt.Errorf("add dependencies: %w", err)), ErrorScaffoldFailed)
 	}
-
-	// From here on, any failure must revert every file written above.
-	depErr := s.addGoDependencies(ctx, req.Dir, plan.ToAdd, runtime, &output.Checks)
-	applied, err = markDependencyFilesApplied(depActions, journal, applied)
-	if depErr != nil {
-		if err != nil {
-			depErr = errors.Join(depErr, fmt.Errorf("record dependency rollback state: %w", err))
-		}
-		err := rollbackWithError(fmt.Errorf("add dependencies: %w", depErr), applied, journal)
-		return wrapAddFlowError(err, ErrorScaffoldFailed)
+	manifest, err := renderAddManifest(plan.Manifest, plan.Data, plan.RenderedFiles)
+	if err == nil {
+		err = journal.writePath(filepath.Join(req.Dir, scaffoldManifestPath), manifest, 0644)
 	}
 	if err != nil {
-		err := rollbackWithError(fmt.Errorf("record dependency rollback state: %w", err), applied, journal)
-		return wrapAddFlowError(err, ErrorScaffoldFailed)
-	}
-
-	if mfErr := updateAddManifest(req.Dir, plan.Manifest, plan.Data, plan.RenderedFiles); mfErr != nil {
-		err := rollbackWithError(fmt.Errorf("update manifest: %w", mfErr), applied, journal)
-		return wrapAddFlowError(err, ErrorScaffoldFailed)
+		return wrapAddFlowError(journal.rollbackWithError(fmt.Errorf("update manifest: %w", err)), ErrorScaffoldFailed)
 	}
 
 	if err := journal.markCompleted(); err != nil {
@@ -238,55 +225,16 @@ func (s *Service) applyAddChanges(ctx context.Context, req addRequest, plan *add
 	return nil
 }
 
-// applyAddFileWrites writes every rendered integration file under a recovery
-// journal so a later failure (dependency install, manifest update) can revert
-// the whole set. It mirrors applyPlanWrites in scaffolder_apply.go: each file is
-// journaled BEFORE it is written, and a write failure rolls back what landed so
-// far. rollbackActionForPath distinguishes create (file absent -> remove on
-// rollback) from overwrite (file present -> restore original content+mode).
-func applyAddFileWrites(req addRequest, plan *addPlan) (*applyJournal, []rollbackAction, error) {
+func applyAddFileWrites(req addRequest, plan *addPlan) (*applyJournal, error) {
 	journal, err := beginApplyJournal(req.Dir)
 	if err != nil {
-		return nil, nil, wrapAddFlowError(fmt.Errorf("begin add journal: %w", err), ErrorScaffoldFailed)
+		return nil, wrapAddFlowError(fmt.Errorf("begin add journal: %w", err), ErrorScaffoldFailed)
 	}
-
-	applied := make([]rollbackAction, 0, len(plan.RenderedPaths))
 	for _, relPath := range plan.RenderedPaths {
-		destPath := filepath.Join(req.Dir, relPath)
-		if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
-			rbErr := rollbackWithError(fmt.Errorf("create directory for %s: %w", relPath, err), applied, journal)
-			return nil, nil, wrapAddFlowError(rbErr, ErrorScaffoldFailed)
+		path := filepath.Join(req.Dir, relPath)
+		if err := journal.writePath(path, plan.RenderedFiles[relPath], 0644); err != nil {
+			return nil, wrapAddFlowError(journal.rollbackWithError(fmt.Errorf("write %s: %w", relPath, err)), ErrorScaffoldFailed)
 		}
-
-		rendered := plan.RenderedFiles[relPath]
-		action, err := rollbackActionForPath(req.Dir, destPath)
-		if err != nil {
-			rbErr := rollbackWithError(fmt.Errorf("prepare rollback for %s: %w", relPath, err), applied, journal)
-			return nil, nil, wrapAddFlowError(rbErr, ErrorScaffoldFailed)
-		}
-		action.ExpectedExists = true
-		action.ExpectedHash = sha256Hex(rendered)
-		action.ExpectedSize = int64(len(rendered))
-		action.ExpectedMode = 0644
-
-		idx, err := journal.appendAction(action)
-		if err != nil {
-			rbErr := rollbackWithError(fmt.Errorf("record rollback intent for %s: %w", relPath, err), applied, journal)
-			return nil, nil, wrapAddFlowError(rbErr, ErrorScaffoldFailed)
-		}
-
-		if err := writeFileAtomic(destPath, rendered, 0644); err != nil {
-			rbErr := rollbackWithError(fmt.Errorf("write %s: %w", relPath, err), applied, journal)
-			return nil, nil, wrapAddFlowError(rbErr, ErrorScaffoldFailed)
-		}
-
-		if err := journal.markActionApplied(idx); err != nil {
-			rbErr := rollbackWithError(fmt.Errorf("mark rollback intent applied for %s: %w", relPath, err), append(applied, action), journal)
-			return nil, nil, wrapAddFlowError(rbErr, ErrorScaffoldFailed)
-		}
-		action.Mode = 0644
-		applied = append(applied, action)
 	}
-
-	return journal, applied, nil
+	return journal, nil
 }

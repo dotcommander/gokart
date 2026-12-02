@@ -268,19 +268,3 @@ func ensureOverwriteStateUnchanged(file plannedFile) error {
 
 	return nil
 }
-
-func writePlannedFile(file plannedFile, perm fs.FileMode) error {
-	if err := ensureNoSymlinkFromRoot(file.TargetRoot, file.DestPath); err != nil {
-		return fmt.Errorf("destination path %s became unsafe before write: %w", file.RelPath, err)
-	}
-
-	if err := os.MkdirAll(filepath.Dir(file.DestPath), 0755); err != nil {
-		return fmt.Errorf("create directory for %s: %w", file.RelPath, err)
-	}
-
-	if err := writeFileAtomic(file.DestPath, file.Rendered, perm); err != nil {
-		return fmt.Errorf("write file %s: %w", file.RelPath, err)
-	}
-
-	return nil
-}

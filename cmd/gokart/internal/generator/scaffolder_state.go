@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -120,6 +121,7 @@ func rollbackActionToJournalEntry(targetRoot string, action rollbackAction) (app
 		return applyJournalEntry{}, fmt.Errorf("unsupported rollback action kind %d", action.Kind)
 	}
 
+	entry.ExpectedAbsent = action.ExpectedAbsent
 	entry.ExpectedExists = action.ExpectedExists
 	entry.ExpectedSHA256 = action.ExpectedHash
 	entry.ExpectedSize = action.ExpectedSize
@@ -128,56 +130,59 @@ func rollbackActionToJournalEntry(targetRoot string, action rollbackAction) (app
 	return entry, nil
 }
 
-func (state applyJournalState) rollbackActions() ([]rollbackAction, error) {
-	if strings.TrimSpace(state.TargetRoot) == "" {
-		return nil, errors.New("journal target root is empty")
+// Both a failed command and a restart reconcile the same intents, including
+// a rename that landed before its directory sync returned an error.
+func (j *applyJournal) rollback() error {
+	// Detect conflicts across the transaction before restoring any files.
+	// Recheck each destination immediately before its destructive operation.
+	for _, entry := range j.State.Actions {
+		if _, _, err := j.rollbackTarget(entry); err != nil {
+			return err
+		}
 	}
-
-	actions := make([]rollbackAction, 0, len(state.Actions))
-	for i, entry := range state.Actions {
-		relPath := filepath.FromSlash(entry.RelPath)
-		destPath, err := safeDestinationPath(state.TargetRoot, relPath)
+	for i := len(j.State.Actions) - 1; i >= 0; i-- {
+		entry := j.State.Actions[i]
+		path, needed, err := j.rollbackTarget(entry)
 		if err != nil {
-			return nil, fmt.Errorf("entry %d path %q: %w", i, entry.RelPath, err)
+			return err
 		}
-
-		needsRollback, err := journalEntryNeedsRollback(destPath, entry)
-		if err != nil {
-			return nil, err
-		}
-		if !needsRollback {
+		if !needed {
 			continue
 		}
-
-		action := rollbackAction{Root: state.TargetRoot, Path: destPath}
 		switch entry.Kind {
 		case journalActionRemove:
-			action.Kind = rollbackRemove
-		case journalActionRestore:
-			action.Kind = rollbackRestore
-			action.Content = entry.Content
-			action.Mode = fs.FileMode(entry.Mode)
-			if action.Mode == 0 {
-				action.Mode = 0644
+			if err := os.Remove(path); err != nil {
+				return fmt.Errorf("remove %s: %w", path, err)
 			}
-		default:
-			return nil, fmt.Errorf("entry %d has unknown action kind %q", i, entry.Kind)
+			if err := syncDirBestEffort(filepath.Dir(path)); err != nil {
+				return err
+			}
+		case journalActionRestore:
+			mode := fs.FileMode(entry.Mode)
+			if mode == 0 {
+				mode = 0644
+			}
+			if err := writeFileAtomic(path, entry.Content, mode); err != nil {
+				return fmt.Errorf("restore %s: %w", path, err)
+			}
 		}
-
-		actions = append(actions, action)
 	}
+	if err := j.markCompleted(); err != nil {
+		return err
+	}
+	return j.cleanup()
+}
 
-	return actions, nil
+func (j *applyJournal) rollbackTarget(entry applyJournalEntry) (string, bool, error) {
+	path, err := safeDestinationPath(j.State.TargetRoot, filepath.FromSlash(entry.RelPath))
+	if err != nil {
+		return "", false, err
+	}
+	needed, err := journalEntryNeedsRollback(path, entry)
+	return path, needed, err
 }
 
 func journalEntryNeedsRollback(destPath string, entry applyJournalEntry) (bool, error) {
-	if entry.Applied {
-		if err := verifyJournalActionExpectedState(destPath, entry); err != nil {
-			return false, err
-		}
-		return true, nil
-	}
-
 	matchesOriginal, err := journalEntryMatchesOriginalState(destPath, entry)
 	if err != nil {
 		return false, err
@@ -185,10 +190,20 @@ func journalEntryNeedsRollback(destPath string, entry applyJournalEntry) (bool, 
 	if matchesOriginal {
 		return false, nil
 	}
+	if entry.ExpectedAbsent {
+		_, err := os.Lstat(destPath)
+		if os.IsNotExist(err) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return false, &journalRecoveryMismatchError{RelPath: entry.RelPath, Reason: "expected file to remain absent"}
+	}
 	if !entry.ExpectedExists {
 		return false, &journalRecoveryMismatchError{
 			RelPath: entry.RelPath,
-			Reason:  "pending action changed the destination but does not record an expected generated file",
+			Reason:  "destination differs from the original and the journal has no recorded post-write state",
 		}
 	}
 	if err := verifyJournalActionExpectedState(destPath, entry); err != nil {
@@ -236,10 +251,6 @@ func journalEntryMatchesOriginalState(destPath string, entry applyJournalEntry) 
 }
 
 func verifyJournalActionExpectedState(destPath string, entry applyJournalEntry) error {
-	if !entry.ExpectedExists {
-		return nil
-	}
-
 	info, err := assertRegularFile(destPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -265,7 +276,16 @@ func verifyJournalActionExpectedState(destPath string, entry applyJournalEntry) 
 		return &journalRecoveryMismatchError{RelPath: entry.RelPath, Reason: "generated file content changed after failure"}
 	}
 
-	if entry.ExpectedMode != 0 && info.Mode().Perm() != fs.FileMode(entry.ExpectedMode) {
+	expectedMode := fs.FileMode(entry.ExpectedMode)
+	if runtime.GOOS == "windows" && expectedMode != 0 {
+		// Windows Chmod maps only the owner-write bit to the read-only attribute.
+		if expectedMode&0200 != 0 {
+			expectedMode = 0666
+		} else {
+			expectedMode = 0444
+		}
+	}
+	if expectedMode != 0 && info.Mode().Perm() != expectedMode {
 		return &journalRecoveryMismatchError{RelPath: entry.RelPath, Reason: "generated file mode changed after failure"}
 	}
 

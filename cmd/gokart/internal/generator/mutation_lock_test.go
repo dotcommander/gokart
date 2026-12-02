@@ -3,6 +3,7 @@ package generator
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -78,5 +79,128 @@ func TestConcurrentTargetMutationsCannotEnterTogether(t *testing.T) {
 	close(release)
 	if err := <-firstDone; err != nil {
 		t.Fatalf("first mutation: %v", err)
+	}
+}
+
+func TestApplyGuardRetainsOwnershipAfterLegacyMetadataRemoval(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	metadataPath := filepath.Join(dir, ".gokart.lock")
+	if err := os.WriteFile(metadataPath, []byte("pid=999999\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	release, err := acquireApplyLock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = release() })
+	// Even a contender that observed the old metadata before its replacement
+	// cannot enter after that pathname is removed.
+	if err := os.Remove(metadataPath); err != nil {
+		t.Fatal(err)
+	}
+	secondRelease, err := acquireApplyLock(dir)
+	if secondRelease != nil {
+		_ = secondRelease()
+	}
+	var lockErr *ApplyLockError
+	if !errors.As(err, &lockErr) {
+		t.Fatalf("second acquire = %v, want ApplyLockError", err)
+	}
+}
+
+func TestApplyGuardPersistsAcrossOwners(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	release, err := acquireApplyLock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guardPath := filepath.Join(dir, applyLockGuardName)
+	before, err := os.Stat(guardPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+	release, err = acquireApplyLock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = release() }()
+	after, err := os.Stat(guardPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) {
+		t.Fatal("guard inode changed between owners")
+	}
+}
+
+func TestValidateTargetDirAllowsOnlyPersistentGuard(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, applyLockGuardName), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateTargetDir(dir, ExistingFilePolicyFail); err != nil {
+		t.Fatalf("target containing only guard: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "user.txt"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateTargetDir(dir, ExistingFilePolicyFail); err == nil {
+		t.Fatal("target with user file accepted as empty")
+	}
+}
+
+func TestApplyGuardAcrossProcesses(t *testing.T) {
+	const envKey = "GOKART_TEST_GUARD_HELPER_DIR"
+	if dir := os.Getenv(envKey); dir != "" {
+		_, err := acquireApplyLock(dir)
+		var locked *ApplyLockError
+		if errors.As(err, &locked) {
+			os.Exit(42)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Exit without releasing the guard or deleting the PID record.
+		os.Exit(0)
+	}
+	t.Parallel()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runChild := func(dir string, want int) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestApplyGuardAcrossProcesses$")
+		cmd.Env = append(os.Environ(), envKey+"="+dir)
+		out, err := cmd.CombinedOutput()
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != want {
+			t.Fatalf("guard helper: %v, want exit %d: %s", err, want, out)
+		}
+	}
+	dir := t.TempDir()
+	release, err := acquireApplyLock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, ".gokart.lock")); err != nil {
+		t.Fatal(err)
+	}
+	runChild(dir, 42)
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+	runChild(dir, 0)
+	release, err = acquireApplyLock(dir)
+	if err != nil {
+		t.Fatalf("acquire after holder exited: %v", err)
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
 	}
 }

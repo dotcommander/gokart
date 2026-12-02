@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -19,17 +18,6 @@ func renderScaffoldManifest(templateRoot string, plan []plannedFile, opts ApplyO
 		return nil, fmt.Errorf("encode scaffold manifest: %w", err)
 	}
 	return append(data, '\n'), nil
-}
-
-func writeScaffoldManifest(targetRoot string, manifestData []byte) error {
-	manifestPath, err := safeDestinationPath(targetRoot, scaffoldManifestPath)
-	if err != nil {
-		return err
-	}
-	if err := writeFileAtomic(manifestPath, manifestData, 0644); err != nil {
-		return fmt.Errorf("write manifest file %s: %w", filepath.ToSlash(manifestPath), err)
-	}
-	return nil
 }
 
 func buildScaffoldManifest(templateRoot string, plan []plannedFile, opts ApplyOptions) (scaffoldManifest, error) {

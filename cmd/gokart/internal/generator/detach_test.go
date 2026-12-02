@@ -75,7 +75,7 @@ func TestDetachDryRunThenApply(t *testing.T) {
 	}
 }
 
-func TestDetachAlreadyDetached(t *testing.T) {
+func TestDetachRemovesRemainingManifest(t *testing.T) {
 	t.Parallel()
 	dir := legacyProject(t)
 	data := baseTemplateData("demo", "example.com/demo", false, false)
@@ -84,8 +84,11 @@ func TestDetachAlreadyDetached(t *testing.T) {
 	mustWrite(t, filepath.Join(dir, appContextPath), string(files[appContextPath]))
 	mustWrite(t, filepath.Join(dir, "go.mod"), "module example.com/demo\n\ngo 1.26\n")
 	res, err := New(Dependencies{Runner: noopRunner{}}).Detach(context.Background(), DetachRequest{Dir: dir}, Runtime{})
-	if err != nil || !res.AlreadyDetached {
+	if err != nil || !res.ManifestRemoved || res.AlreadyDetached || len(res.Checks) != 0 {
 		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, scaffoldManifestPath)); !os.IsNotExist(err) {
+		t.Fatalf("remaining manifest: %v", err)
 	}
 }
 

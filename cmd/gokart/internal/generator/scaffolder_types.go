@@ -124,13 +124,14 @@ type rollbackAction struct {
 	Content        []byte
 	Mode           fs.FileMode
 	ExpectedExists bool
+	ExpectedAbsent bool
 	ExpectedHash   string
 	ExpectedSize   int64
 	ExpectedMode   fs.FileMode
 }
 
 const (
-	applyJournalVersion  = 2
+	applyJournalVersion  = 3
 	scaffoldManifestPath = ".gokart-manifest.json"
 	scaffoldManifestV1   = 1
 	scaffoldManifestV2   = 2
@@ -158,6 +159,7 @@ type applyJournalEntry struct {
 	Mode           uint32 `json:"mode,omitempty"`
 	Applied        bool   `json:"applied,omitempty"`
 	ExpectedExists bool   `json:"expected_exists,omitempty"`
+	ExpectedAbsent bool   `json:"expected_absent,omitempty"`
 	ExpectedSHA256 string `json:"expected_sha256,omitempty"`
 	ExpectedSize   int64  `json:"expected_size,omitempty"`
 	ExpectedMode   uint32 `json:"expected_mode,omitempty"`

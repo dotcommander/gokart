@@ -140,7 +140,7 @@ func (s *Service) addGoDependencies(ctx context.Context, dir string, integration
 	return nil
 }
 
-func updateAddManifest(dir string, manifest *scaffoldManifest, data TemplateData, renderedFiles map[string][]byte) error {
+func renderAddManifest(manifest *scaffoldManifest, data TemplateData, renderedFiles map[string][]byte) ([]byte, error) {
 	manifest.Version = scaffoldManifestV2
 	manifest.Integrations = &manifestIntegrations{
 		SQLite: data.UseSQLite, Postgres: data.UsePostgres, AI: data.UseAI, Redis: data.UseRedis,
@@ -181,8 +181,7 @@ func updateAddManifest(dir string, manifest *scaffoldManifest, data TemplateData
 	manifest.GeneratedAt = &now
 	manifestData, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode manifest: %w", err)
+		return nil, fmt.Errorf("encode manifest: %w", err)
 	}
-	manifestData = append(manifestData, '\n')
-	return writeScaffoldManifest(dir, manifestData)
+	return append(manifestData, '\n'), nil
 }

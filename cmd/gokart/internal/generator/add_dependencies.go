@@ -1,44 +1,33 @@
 package generator
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 )
 
-type dependencyRollbackAction struct {
-	index  int
-	action rollbackAction
-}
-
-func journalDependencyFiles(dir string, journal *applyJournal) ([]dependencyRollbackAction, error) {
-	actions := make([]dependencyRollbackAction, 0, 2)
-	for _, relPath := range []string{"go.mod", "go.sum"} {
-		path := filepath.Join(dir, relPath)
-		action, err := rollbackActionForPath(dir, path)
+// Dependency commands choose their own output. Record originals before
+// starting and fingerprint their resulting files before any rollback.
+func (journal *applyJournal) withDependencyFiles(run func() error) error {
+	start := len(journal.State.Actions)
+	for _, name := range []string{"go.mod", "go.sum"} {
+		path := filepath.Join(journal.State.TargetRoot, name)
+		action, err := rollbackActionForPath(journal.State.TargetRoot, path)
 		if err != nil {
-			return nil, fmt.Errorf("prepare rollback for %s: %w", relPath, err)
+			return err
 		}
-		index, err := journal.appendAction(action)
-		if err != nil {
-			return nil, fmt.Errorf("record rollback intent for %s: %w", relPath, err)
+		if _, err := journal.appendAction(action); err != nil {
+			return err
 		}
-		actions = append(actions, dependencyRollbackAction{index: index, action: action})
 	}
-	return actions, nil
-}
-
-func markDependencyFilesApplied(actions []dependencyRollbackAction, journal *applyJournal, applied []rollbackAction) ([]rollbackAction, error) {
-	for _, dep := range actions {
-		if err := updateJournalExpectedState(journal, dep.index); err != nil {
-			return applied, err
+	commandErr := run()
+	for index := start; index < len(journal.State.Actions); index++ {
+		if err := updateJournalExpectedState(journal, index); err != nil {
+			return errors.Join(commandErr, err)
 		}
-		if err := journal.markActionApplied(dep.index); err != nil {
-			return append(applied, dep.action), err
-		}
-		applied = append(applied, dep.action)
 	}
-	return applied, nil
+	return commandErr
 }
 
 func updateJournalExpectedState(journal *applyJournal, index int) error {
@@ -53,6 +42,7 @@ func updateJournalExpectedState(journal *applyJournal, index int) error {
 	info, err := assertRegularFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
+			entry.ExpectedAbsent = true
 			entry.ExpectedExists = false
 			entry.ExpectedSHA256 = ""
 			entry.ExpectedSize = 0

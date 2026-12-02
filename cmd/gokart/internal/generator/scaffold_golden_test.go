@@ -12,8 +12,8 @@ import (
 // `templates embed.FS`) render to a stable, committed snapshot. A bad template
 // edit that still satisfies the Apply()-mechanics tests will break these.
 //
-// The manifest is excluded because its content is covered by focused manifest
-// tests rather than the generated source-tree snapshots.
+// Focused tests cover the manifest and persistent guard, which are generator
+// metadata outside the embedded template output.
 //
 // Regenerate goldens: GOKART_UPDATE_GOLDEN=1 go test ./cmd/gokart/internal/generator -run Golden
 
@@ -29,7 +29,7 @@ func goldenUpdateEnabled() bool {
 }
 
 // collectTree walks dir and returns a map of slash-relative path -> file bytes,
-// excluding the scaffold manifest (tested separately).
+// excluding the scaffold manifest and lock guard.
 func collectTree(t *testing.T, dir string) map[string][]byte {
 	t.Helper()
 	out := map[string][]byte{}
@@ -45,7 +45,7 @@ func collectTree(t *testing.T, dir string) map[string][]byte {
 			return relErr
 		}
 		rel = filepath.ToSlash(rel)
-		if rel == scaffoldManifestPath {
+		if rel == scaffoldManifestPath || rel == applyLockGuardName {
 			return nil
 		}
 		data, readErr := os.ReadFile(path)

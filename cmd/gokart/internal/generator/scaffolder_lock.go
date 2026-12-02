@@ -9,6 +9,10 @@ import (
 	"time"
 )
 
+const applyLockGuardName = ".gokart.lock.guard"
+
+var errApplyGuardLocked = errors.New("scaffolding guard is locked")
+
 func withTargetMutationLock(targetDir string, mutate func() error) (retErr error) {
 	release, err := acquireApplyLock(targetDir)
 	if err != nil {
@@ -64,6 +68,25 @@ func acquireApplyLock(targetDir string) (release func() error, retErr error) {
 		return nil, fmt.Errorf("cannot lock target directory %q: %w", targetDir, err)
 	}
 
+	// The guard inode remains in place across owners. Holding its OS lock
+	// serializes legacy metadata inspection, stale reclamation and mutation.
+	guardPath := filepath.Join(targetRoot, applyLockGuardName)
+	if err := ensureNoSymlinkFromRoot(targetRoot, guardPath); err != nil {
+		return nil, fmt.Errorf("cannot lock target directory %q: %w", targetDir, err)
+	}
+	guard, err := acquireApplyGuard(guardPath)
+	if err != nil {
+		if errors.Is(err, errApplyGuardLocked) {
+			return nil, &ApplyLockError{TargetDir: targetDir}
+		}
+		return nil, fmt.Errorf("lock scaffolding guard: %w", err)
+	}
+	defer func() {
+		if !succeeded {
+			_ = releaseApplyGuard(guard)
+		}
+	}()
+
 	if err := createApplyLockFile(lockPath); err != nil {
 		if !os.IsExist(err) {
 			return nil, fmt.Errorf("create lock file %s: %w", filepath.ToSlash(lockPath), err)
@@ -79,6 +102,9 @@ func acquireApplyLock(targetDir string) (release func() error, retErr error) {
 
 		if err := os.Remove(lockPath); err != nil && !os.IsNotExist(err) {
 			errs = append(errs, fmt.Errorf("remove lock file %s: %w", filepath.ToSlash(lockPath), err))
+		}
+		if err := releaseApplyGuard(guard); err != nil {
+			errs = append(errs, fmt.Errorf("release scaffolding guard: %w", err))
 		}
 
 		if createdTargetDir {
