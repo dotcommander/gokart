@@ -16,7 +16,6 @@ const (
 )
 
 type detachPlan struct {
-	Manifest      *scaffoldManifest
 	RenderedFiles map[string][]byte
 	RenderedPaths []string
 	GoModCoupled  bool
@@ -54,7 +53,7 @@ func planDetach(req DetachRequest, result *DetachResult) (*detachPlan, error) {
 	if err != nil {
 		return nil, wrapAddFlowError(fmt.Errorf("read go.mod: %w", err), ErrorScaffoldFailed)
 	}
-	plan := &detachPlan{Manifest: manifest, GoModCoupled: bytes.Contains(goMod, []byte(gokartImportPrefix))}
+	plan := &detachPlan{GoModCoupled: bytes.Contains(goMod, []byte(gokartImportPrefix))}
 	rendered, err := renderDetachData(manifest, req.Dir)
 	if err != nil {
 		return nil, err
@@ -64,10 +63,6 @@ func planDetach(req DetachRequest, result *DetachResult) (*detachPlan, error) {
 	}
 	sort.Strings(plan.RenderedPaths)
 	result.FilesOverwritten = append(result.FilesOverwritten, plan.RenderedPaths...)
-	if len(plan.RenderedPaths) == 0 && !plan.GoModCoupled {
-		result.AlreadyDetached = true
-		return nil, nil
-	}
 	return plan, nil
 }
 
@@ -108,8 +103,14 @@ func collectDetachFiles(req DetachRequest, manifest *scaffoldManifest, rendered 
 	plan.RenderedFiles = make(map[string][]byte)
 	for relPath, content := range rendered {
 		existing, err := os.ReadFile(filepath.Join(req.Dir, relPath))
-		if err != nil || !bytes.Contains(existing, []byte(gokartImportPrefix)) {
-			continue // missing or already free of GoKart imports
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return wrapAddFlowError(fmt.Errorf("read %s: %w", relPath, err), ErrorScaffoldFailed)
+		}
+		if !bytes.Contains(existing, []byte(gokartImportPrefix)) {
+			continue
 		}
 		if checkFileSafety(req.Dir, relPath, manifest) == fileSafetyConflict {
 			if !req.Force {
@@ -163,33 +164,26 @@ func renderDetachFiles(data TemplateData) (map[string][]byte, error) {
 
 func (s *Service) applyDetach(ctx context.Context, req DetachRequest, plan *detachPlan, result *DetachResult, runtime Runtime) error {
 	addReq := addRequest{Dir: req.Dir}
-	journal, applied, err := applyAddFileWrites(addReq, &addPlan{RenderedFiles: plan.RenderedFiles, RenderedPaths: plan.RenderedPaths})
+	journal, err := applyAddFileWrites(addReq, &addPlan{RenderedFiles: plan.RenderedFiles, RenderedPaths: plan.RenderedPaths})
 	if err != nil {
 		return err
 	}
-	depActions, err := journalDependencyFiles(req.Dir, journal)
-	if err != nil {
-		return wrapAddFlowError(rollbackWithError(fmt.Errorf("prepare dependency rollback: %w", err), applied, journal), ErrorScaffoldFailed)
-	}
-	tidyErr := s.runCheckedGoCommand(ctx, req.Dir, runtime, &result.Checks, "mod", "tidy")
-	applied, err = markDependencyFilesApplied(depActions, journal, applied)
-	if tidyErr != nil {
+	if len(plan.RenderedPaths) > 0 || plan.GoModCoupled {
+		err = journal.withDependencyFiles(func() error {
+			return s.runCheckedGoCommand(ctx, req.Dir, runtime, &result.Checks, "mod", "tidy")
+		})
 		if err != nil {
-			tidyErr = errors.Join(tidyErr, fmt.Errorf("record dependency rollback state: %w", err))
+			return wrapAddFlowError(journal.rollbackWithError(fmt.Errorf("go mod tidy: %w", err)), ErrorScaffoldFailed)
 		}
-		return wrapAddFlowError(rollbackWithError(fmt.Errorf("go mod tidy: %w", tidyErr), applied, journal), ErrorScaffoldFailed)
 	}
-	if err != nil {
-		return wrapAddFlowError(rollbackWithError(fmt.Errorf("record dependency rollback state: %w", err), applied, journal), ErrorScaffoldFailed)
+	if err := journal.removePath(filepath.Join(req.Dir, scaffoldManifestPath)); err != nil {
+		return wrapAddFlowError(journal.rollbackWithError(fmt.Errorf("remove manifest: %w", err)), ErrorScaffoldFailed)
 	}
 	if err := journal.markCompleted(); err != nil {
 		return wrapAddFlowError(fmt.Errorf("finalize detach journal: %w", err), ErrorScaffoldFailed)
 	}
 	if err := journal.cleanup(); err != nil {
 		return wrapAddFlowError(fmt.Errorf("cleanup detach journal: %w", err), ErrorScaffoldFailed)
-	}
-	if err := os.Remove(filepath.Join(req.Dir, scaffoldManifestPath)); err != nil && !os.IsNotExist(err) {
-		return wrapAddFlowError(fmt.Errorf("remove manifest: %w", err), ErrorScaffoldFailed)
 	}
 	result.ManifestRemoved = true
 	if !req.Verify {

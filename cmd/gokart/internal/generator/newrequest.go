@@ -251,11 +251,13 @@ func validateTargetDir(targetDir string, policy ExistingFilePolicy) error {
 		if readErr != nil {
 			return fmt.Errorf("read target directory: %w", readErr)
 		}
-		if len(entries) > 0 {
-			names := make([]string, 0, len(entries))
-			for _, entry := range entries {
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			if entry.Name() != applyLockGuardName || !entry.Type().IsRegular() {
 				names = append(names, entry.Name())
 			}
+		}
+		if len(names) > 0 {
 			return &targetDirNotEmptyError{Dir: targetDir, Entries: names}
 		}
 	}

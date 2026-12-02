@@ -67,23 +67,12 @@ func recoverSingleJournal(journalDir, targetRoot string, entry os.DirEntry) erro
 		return nil
 	}
 
-	actions, err := journal.State.rollbackActions()
-	if err != nil {
-		var mismatchErr *journalRecoveryMismatchError
-		if errors.As(err, &mismatchErr) {
-			return fmt.Errorf("recovery blocked for unfinished scaffold journal %s: %s (target files changed after failure; resolve manually or remove %s if safe)", entry.Name(), mismatchErr.Error(), filepath.ToSlash(journal.Path))
+	if err := journal.rollback(); err != nil {
+		var mismatch *journalRecoveryMismatchError
+		if errors.As(err, &mismatch) {
+			return fmt.Errorf("recovery blocked for unfinished scaffold journal %s: %w (reconcile changed files before retrying)", entry.Name(), err)
 		}
-		return fmt.Errorf("decode rollback actions for scaffold journal %s: %w", entry.Name(), err)
-	}
-	if err := rollbackWrites(actions); err != nil {
 		return fmt.Errorf("recover unfinished scaffold journal %s: %w", entry.Name(), err)
-	}
-	journal.State.Completed = true
-	if err := journal.save(); err != nil {
-		return fmt.Errorf("mark recovered scaffold journal %s complete: %w", entry.Name(), err)
-	}
-	if err := journal.cleanup(); err != nil {
-		return fmt.Errorf("cleanup recovered scaffold journal %s: %w", entry.Name(), err)
 	}
 	return nil
 }
@@ -100,6 +89,16 @@ func loadApplyJournal(path string) (*applyJournal, error) {
 	if state.Version == 1 {
 		for i := range state.Actions {
 			state.Actions[i].Applied = true
+		}
+		state.Version = applyJournalVersion
+	}
+	if state.Version == 2 {
+		// V2 dependency actions marked applied after observing a missing file.
+		for i := range state.Actions {
+			entry := &state.Actions[i]
+			if entry.Applied && !entry.ExpectedExists && (entry.RelPath == "go.sum" || entry.RelPath == "go.mod") {
+				entry.ExpectedAbsent = true
+			}
 		}
 		state.Version = applyJournalVersion
 	}

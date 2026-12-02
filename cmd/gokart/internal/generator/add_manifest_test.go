@@ -1,6 +1,8 @@
 package generator
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -165,4 +167,12 @@ func TestAddParseModuleFromGoMod(t *testing.T) {
 	if mod != "github.com/myorg/myapp" {
 		t.Fatalf("expected github.com/myorg/myapp, got %s", mod)
 	}
+}
+
+func updateAddManifest(dir string, manifest *scaffoldManifest, data TemplateData, files map[string][]byte) error {
+	content, err := renderAddManifest(manifest, data, files)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, scaffoldManifestPath), content, 0644)
 }
