@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.18.1 (2026-12-02)
+
+### Fixed
+- Keep string and JSON cache fills independent so distinct Redis keys cannot share an in-flight result.
+- Replay HTTP retry bodies using `GetBody`. Requests with a body that cannot be replayed are attempted once. Correct the documented retry jitter formula.
+- Serialize project mutations across GoKart processes and use the same recovery journal for immediate rollback and restart recovery, including manifest changes. New scaffolds ignore the persistent `.gokart.lock.guard` file.
+- Bound captured subprocess diagnostics to 4 KiB without blocking output. Verbose mode still streams the full output.
+
 ## v0.18.0 (2026-11-09)
 
 ### Added

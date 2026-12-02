@@ -199,7 +199,7 @@ func (s *Service) applyAddChanges(ctx context.Context, req addRequest, plan *add
 	}
 	manifest, err := renderAddManifest(plan.Manifest, plan.Data, plan.RenderedFiles)
 	if err == nil {
-		err = journal.writePath(filepath.Join(req.Dir, scaffoldManifestPath), manifest, 0644)
+		err = journal.writePath(filepath.Join(req.Dir, scaffoldManifestPath), manifest)
 	}
 	if err != nil {
 		return wrapAddFlowError(journal.rollbackWithError(fmt.Errorf("update manifest: %w", err)), ErrorScaffoldFailed)
@@ -232,7 +232,7 @@ func applyAddFileWrites(req addRequest, plan *addPlan) (*applyJournal, error) {
 	}
 	for _, relPath := range plan.RenderedPaths {
 		path := filepath.Join(req.Dir, relPath)
-		if err := journal.writePath(path, plan.RenderedFiles[relPath], 0644); err != nil {
+		if err := journal.writePath(path, plan.RenderedFiles[relPath]); err != nil {
 			return nil, wrapAddFlowError(journal.rollbackWithError(fmt.Errorf("write %s: %w", relPath, err)), ErrorScaffoldFailed)
 		}
 	}

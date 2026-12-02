@@ -146,24 +146,9 @@ func (j *applyJournal) rollback() error {
 		if err != nil {
 			return err
 		}
-		if !needed {
-			continue
-		}
-		switch entry.Kind {
-		case journalActionRemove:
-			if err := os.Remove(path); err != nil {
-				return fmt.Errorf("remove %s: %w", path, err)
-			}
-			if err := syncDirBestEffort(filepath.Dir(path)); err != nil {
+		if needed {
+			if err := restoreJournalEntry(path, entry); err != nil {
 				return err
-			}
-		case journalActionRestore:
-			mode := fs.FileMode(entry.Mode)
-			if mode == 0 {
-				mode = 0644
-			}
-			if err := writeFileAtomic(path, entry.Content, mode); err != nil {
-				return fmt.Errorf("restore %s: %w", path, err)
 			}
 		}
 	}
@@ -171,6 +156,25 @@ func (j *applyJournal) rollback() error {
 		return err
 	}
 	return j.cleanup()
+}
+
+func restoreJournalEntry(path string, entry applyJournalEntry) error {
+	switch entry.Kind {
+	case journalActionRemove:
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("remove %s: %w", path, err)
+		}
+		return syncDirBestEffort(filepath.Dir(path))
+	case journalActionRestore:
+		mode := fs.FileMode(entry.Mode)
+		if mode == 0 {
+			mode = 0644
+		}
+		if err := writeFileAtomic(path, entry.Content, mode); err != nil {
+			return fmt.Errorf("restore %s: %w", path, err)
+		}
+	}
+	return nil
 }
 
 func (j *applyJournal) rollbackTarget(entry applyJournalEntry) (string, bool, error) {

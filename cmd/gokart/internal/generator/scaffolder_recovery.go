@@ -96,7 +96,7 @@ func loadApplyJournal(path string) (*applyJournal, error) {
 		// V2 dependency actions marked applied after observing a missing file.
 		for i := range state.Actions {
 			entry := &state.Actions[i]
-			if entry.Applied && !entry.ExpectedExists && (entry.RelPath == "go.sum" || entry.RelPath == "go.mod") {
+			if entry.Applied && !entry.ExpectedExists && (entry.RelPath == "go.sum" || entry.RelPath == goModName) {
 				entry.ExpectedAbsent = true
 			}
 		}
