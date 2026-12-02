@@ -1,13 +1,13 @@
 package generator
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -80,7 +80,7 @@ func (s *Service) runGoCommand(ctx context.Context, dir string, runtime Runtime,
 	const name = "go"
 	label := strings.Join(append([]string{name}, args...), " ")
 	runtime.report(EventSubprocessStart, "Running: "+label)
-	var captured bytes.Buffer
+	var captured commandOutput
 	stdout, stderr := io.Writer(&captured), io.Writer(&captured)
 	if runtime.Verbose {
 		stdout, stderr = runtime.Stdout, runtime.Stderr
@@ -95,13 +95,36 @@ func (s *Service) runGoCommand(ctx context.Context, dir string, runtime Runtime,
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return fmt.Errorf("%s canceled", label)
 	}
-	output := strings.TrimSpace(captured.String())
+	output, truncated := captured.result()
 	if output != "" {
-		const maxOutput = 4096
-		if len(output) > maxOutput {
-			output = output[:maxOutput] + "\n... (truncated)"
+		if truncated {
+			output += "\n... (truncated)"
 		}
 		return fmt.Errorf("%s failed: %w\n%s", label, err, output)
 	}
 	return fmt.Errorf("%s failed: %w", label, err)
+}
+
+// commandOutput retains a diagnostic prefix while allowing subprocess output
+// pipes to drain fully. Both stdout and stderr may write to the same capture.
+type commandOutput struct {
+	mu        sync.Mutex
+	data      [4096]byte
+	size      int
+	truncated bool
+}
+
+func (output *commandOutput) Write(data []byte) (int, error) {
+	output.mu.Lock()
+	defer output.mu.Unlock()
+	written := copy(output.data[output.size:], data)
+	output.size += written
+	output.truncated = output.truncated || written < len(data)
+	return len(data), nil
+}
+
+func (output *commandOutput) result() (string, bool) {
+	output.mu.Lock()
+	defer output.mu.Unlock()
+	return strings.TrimSpace(string(output.data[:output.size])), output.truncated
 }
