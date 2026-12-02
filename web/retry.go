@@ -81,6 +81,7 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	next := t.next()
 	ctx := req.Context()
+	hasBody := req.Body != nil && req.Body != http.NoBody
 	var err error
 	attemptReq := req
 	for attempt := 1; attempt <= attempts; attempt++ {
@@ -89,7 +90,7 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if err == nil && resp != nil && !ShouldRetryHTTP(resp, nil) {
 			return resp, nil
 		}
-		if attempt == attempts || req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {
+		if attempt == attempts || hasBody && req.GetBody == nil {
 			return resp, err
 		}
 		if resp != nil && resp.Body != nil {
@@ -115,7 +116,7 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 		attemptReq = req.Clone(ctx)
-		if req.Body != nil && req.Body != http.NoBody {
+		if hasBody {
 			body, bodyErr := req.GetBody()
 			if bodyErr != nil {
 				return nil, fmt.Errorf("retry transport: recreate request body: %w", bodyErr)

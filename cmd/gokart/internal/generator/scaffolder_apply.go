@@ -38,7 +38,7 @@ func Apply(fsys fs.FS, root string, targetDir string, data TemplateData, opts Ap
 		if journalErr != nil {
 			return journalErr
 		}
-		if writeErr := applyPlanWrites(plan, result, journal, targetRoot, root, normalizedOpts); writeErr != nil {
+		if writeErr := applyPlanWrites(plan, result, journal, root, normalizedOpts); writeErr != nil {
 			return journal.rollbackWithError(writeErr)
 		}
 		if completeErr := journal.markCompleted(); completeErr != nil {
@@ -55,7 +55,7 @@ func Apply(fsys fs.FS, root string, targetDir string, data TemplateData, opts Ap
 	return result, err
 }
 
-func applyPlanWrites(plan []plannedFile, result *ApplyResult, journal *applyJournal, targetRoot, templateRoot string, opts ApplyOptions) error {
+func applyPlanWrites(plan []plannedFile, result *ApplyResult, journal *applyJournal, templateRoot string, opts ApplyOptions) error {
 	for _, file := range plan {
 		action := rollbackAction{Root: file.TargetRoot, Path: file.DestPath}
 		perm := fs.FileMode(0644)
@@ -92,15 +92,15 @@ func applyPlanWrites(plan []plannedFile, result *ApplyResult, journal *applyJour
 	if err != nil {
 		return fmt.Errorf("render scaffold manifest: %w", err)
 	}
-	return journal.writePath(filepath.Join(targetRoot, scaffoldManifestPath), data, 0644)
+	return journal.writePath(filepath.Join(journal.State.TargetRoot, scaffoldManifestPath), data)
 }
 
-func (j *applyJournal) writePath(path string, data []byte, perm fs.FileMode) error {
+func (j *applyJournal) writePath(path string, data []byte) error {
 	action, err := rollbackActionForPath(j.State.TargetRoot, path)
 	if err != nil {
 		return err
 	}
-	return j.write(action, data, perm)
+	return j.write(action, data, 0644)
 }
 
 func (j *applyJournal) write(action rollbackAction, data []byte, perm fs.FileMode) error {

@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 )
 
+const goModName = "go.mod"
+
 // Dependency commands choose their own output. Record originals before
 // starting and fingerprint their resulting files before any rollback.
 func (journal *applyJournal) withDependencyFiles(run func() error) error {
 	start := len(journal.State.Actions)
-	for _, name := range []string{"go.mod", "go.sum"} {
+	for _, name := range []string{goModName, "go.sum"} {
 		path := filepath.Join(journal.State.TargetRoot, name)
 		action, err := rollbackActionForPath(journal.State.TargetRoot, path)
 		if err != nil {

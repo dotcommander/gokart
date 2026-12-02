@@ -108,11 +108,11 @@ func TestRecoverManifestWithWiring(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := journal.writePath(wiring, []byte("changed wiring"), 0644); err != nil {
+			if err := journal.writePath(wiring, []byte("changed wiring")); err != nil {
 				t.Fatal(err)
 			}
 			if operation == "add" {
-				err = journal.writePath(manifest, []byte("changed manifest"), 0644)
+				err = journal.writePath(manifest, []byte("changed manifest"))
 			} else {
 				err = journal.removePath(manifest)
 			}
