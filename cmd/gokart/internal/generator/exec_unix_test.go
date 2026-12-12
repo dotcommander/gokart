@@ -31,8 +31,8 @@ func TestExecRunnerCancelsProcessGroup(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Close()
-			time.Sleep(15 * time.Second) // bound helper lifetime even on failure
+			t.Cleanup(func() { _ = conn.Close() })
+			<-time.After(15 * time.Second) // bound helper lifetime even on failure
 			return
 		}
 	}
@@ -40,7 +40,7 @@ func TestExecRunnerCancelsProcessGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	t.Cleanup(func() { _ = listener.Close() })
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -56,7 +56,7 @@ func TestExecRunnerCancelsProcessGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	t.Cleanup(func() { _ = conn.Close() })
 	cancel()
 	select {
 	case err := <-done:

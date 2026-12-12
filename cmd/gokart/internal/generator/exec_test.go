@@ -12,8 +12,12 @@ import (
 
 func TestExecRunnerOutputAndExit(t *testing.T) {
 	if i := slices.Index(os.Args, "--"); i >= 0 && len(os.Args) == i+3 && os.Args[i+1] == "runner-output" {
-		fmt.Fprint(os.Stdout, "ordinary output")
-		fmt.Fprint(os.Stderr, "diagnostic")
+		if _, err := fmt.Fprint(os.Stdout, "ordinary output"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprint(os.Stderr, "diagnostic"); err != nil {
+			t.Fatal(err)
+		}
 		if os.Args[i+2] == "fail" {
 			os.Exit(7)
 		}
