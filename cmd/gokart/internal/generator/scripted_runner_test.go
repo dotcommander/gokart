@@ -62,7 +62,7 @@ func TestVerificationStopsAfterFailedTests(t *testing.T) {
 	step.err = errors.New("test failed")
 	service := New(Dependencies{Runner: newScriptedRunner(t, dir, goStep("mod", "tidy"), step)})
 	result, err := service.Create(t.Context(), CreateRequest{Args: []string{dir}, VerifyOnly: true, ConfigScope: configScopeAuto}, Runtime{})
-	if err == nil || result.VerifyPassed || len(result.Checks) != 2 || result.Checks[1].Status != "failed" {
+	if err == nil || result.VerifyPassed || len(result.Checks) != 2 || result.Checks[1].Status != checkStatusFailed {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 }
