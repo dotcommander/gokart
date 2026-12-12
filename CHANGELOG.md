@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.19.0 (2026-12-12)
+## v0.19.1 (2026-12-12)
 
 ### Added
 - HTTP retries now honor `Retry-After` in seconds or HTTP date format. If the wait exceeds the delay cap or cannot fit before the request deadline, the caller receives the current response with its body readable.

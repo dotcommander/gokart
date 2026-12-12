@@ -170,21 +170,20 @@ func verifyOnlyIgnoredFlags(cmd *CreateRequest) []string {
 }
 
 func parseNewInvocation(args []string) (preset string, projectArg string, err error) {
-	switch len(args) {
-	case 1:
+	if len(args) == 1 {
 		if strings.EqualFold(strings.TrimSpace(args[0]), defaultPreset) {
 			return "", "", fmt.Errorf("missing project name: use `gokart new %s <project-name>` (or `gokart new ./%s` to create a project named %s)", defaultPreset, defaultPreset, defaultPreset)
 		}
 		return defaultPreset, args[0], nil
-	case 2:
-		preset := strings.ToLower(strings.TrimSpace(args[0]))
-		if preset != defaultPreset {
-			return "", "", fmt.Errorf("unknown preset %q (supported presets: %s)", args[0], defaultPreset)
-		}
-		return preset, args[1], nil
-	default:
+	}
+	if len(args) != 2 {
 		return "", "", fmt.Errorf("usage: gokart new <project-name> or gokart new %s <project-name>", defaultPreset)
 	}
+	preset = strings.ToLower(strings.TrimSpace(args[0]))
+	if preset != defaultPreset {
+		return "", "", fmt.Errorf("unknown preset %q (supported presets: %s)", args[0], defaultPreset)
+	}
+	return preset, args[1], nil
 }
 
 func resolveUseGlobal(local, global bool, configScope string) (bool, []string, error) {

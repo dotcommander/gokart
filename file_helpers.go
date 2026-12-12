@@ -87,16 +87,20 @@ func publishFile(path string, data []byte, perm os.FileMode, mode publicationMod
 		}
 		tmpPath = "" // Rename consumed the name. It may now belong to another writer.
 	} else if err := os.Link(tmpPath, path); err != nil {
-		if !errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("publish file: %w", err)
-		}
-		if err := checkReadableFile(path); err != nil {
-			return fmt.Errorf("read concurrently created file: %w", err)
-		}
-		return nil
+		return resolveLinkError(path, err)
 	}
 	if err := syncDirectory(dir); err != nil {
 		return fmt.Errorf("sync directory: %w", err)
+	}
+	return nil
+}
+
+func resolveLinkError(path string, err error) error {
+	if !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("publish file: %w", err)
+	}
+	if err := checkReadableFile(path); err != nil {
+		return fmt.Errorf("read concurrently created file: %w", err)
 	}
 	return nil
 }
