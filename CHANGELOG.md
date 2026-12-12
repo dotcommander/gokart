@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.20.1 (2026-12-12)
+
+### Documentation
+- Choose a CLI layout, find individual Go modules, and troubleshoot installation from the README. Install commands now match the release, with a test to catch version drift.
+- Follow the TV guide tutorial with a complete command replacement and tests for filtering and write errors.
+- Run contributor checks without personal Git hooks or a task runner.
+
+No runtime or generated code changes.
+
 ## v0.20.0 (2026-12-12)
 
 ### Changed

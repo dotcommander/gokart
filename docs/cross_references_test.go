@@ -109,8 +109,30 @@ func stripInlineCode(line string) string {
 }
 
 func TestDocsDoNotUseRetiredImportsOrUnpinnedInstalls(t *testing.T) {
+	changelog, err := os.ReadFile("../CHANGELOG.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := regexp.MustCompile(`(?m)^## (v[0-9]+\.[0-9]+\.[0-9]+) `).FindSubmatch(changelog)
+	if release == nil {
+		t.Fatal("missing release heading in CHANGELOG.md")
+	}
+	command := regexp.MustCompile(`go (?:install|get) github\.com/dotcommander/gokart(?:/[a-zA-Z0-9_./-]+)?(?:@[a-zA-Z0-9_.+-]+)?`)
+	checkCommands := func(path string, data []byte) {
+		for _, cmd := range command.FindAllString(string(data), -1) {
+			if !strings.HasSuffix(cmd, "@"+string(release[1])) {
+				t.Errorf("%s: update %q to use @%s", path, cmd, release[1])
+			}
+		}
+	}
+	readme, err := os.ReadFile("../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkCommands("../README.md", readme)
+
 	retiredImports := []string{"github.com/dotcommander/gokart/ai", "github.com/dotcommander/gokart/fs"}
-	err := filepath.WalkDir(".", func(path string, entry os.DirEntry, err error) error {
+	err = filepath.WalkDir(".", func(path string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || filepath.Ext(path) != ".md" {
 			return err
 		}
@@ -118,6 +140,7 @@ func TestDocsDoNotUseRetiredImportsOrUnpinnedInstalls(t *testing.T) {
 		if readErr != nil {
 			return readErr
 		}
+		checkCommands(path, data)
 		for _, text := range retiredImports {
 			// Boundary-aware: `fslock` must not trip the retired `fs` prefix check.
 			if regexp.MustCompile(regexp.QuoteMeta(text)+`[^a-zA-Z0-9_-]`).Match(data) || strings.HasSuffix(string(data), text) {

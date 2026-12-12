@@ -4,19 +4,41 @@ Thank you for helping improve GoKart. Keep changes focused, preserve the public 
 
 ## Development setup
 
-GoKart is a multi-module Go workspace. Use the repository workspace for development and the standalone gate to catch unpublished dependency or checksum mistakes.
+Use Git, Bash, and Go 1.26.3 (the toolchain selected by [go.work](go.work)).
+Install [golangci-lint v2](https://golangci-lint.run/docs/welcome/install/local/) for linting.
+The race detector also needs CGO and a C compiler on supported platforms.
+
+```bash
+git clone https://github.com/dotcommander/gokart.git
+cd gokart
+go env GOWORK
+go run ./cmd/gokart --help
+```
+
+`go env GOWORK` should print the checkout’s `go.work` path. The first run
+downloads dependencies. You can use the CLI from source without installing it.
+
+## Check a change
+
+Run commands from the repository root. GoKart has several modules, so
+`go test ./...` at the root skips nested modules. Pick the affected package first.
+
+```bash
+go test ./docs                         # documentation links and install commands
+go test ./logger/...                   # example of a library module
+go test ./cmd/gokart/internal/generator -run Golden
+```
+
+For the complete workspace and standalone module checks, run the scripts directly.
+No Git hooks or task runner are required.
 
 ```bash
 scripts/verify-workspace.sh all
 scripts/lint.sh
 ```
 
-`scripts/lint.sh` is the single source of truth for the lint checks and mirrors
-CI (`.github/workflows/ci.yml`) exactly. It also runs automatically before
-`git push` via the `.githooks/pre-push-check` hook, so code that fails lint
-never reaches GitHub. For that gate to fire, the global `core.hooksPath`
-`pre-push` wrapper must chain `.githooks/pre-push-check` (see
-`~/.codex/git-hooks/README.md`); use `just lint` for the manual check.
+When preparing a release, update the GoKart install and dependency commands in
+the README and guides to match the newest release heading in [CHANGELOG.md](CHANGELOG.md).
 
 Generator changes must update the embedded templates, their golden trees, CLI help contracts, and documentation together. Regenerate and recheck goldens with:
 
