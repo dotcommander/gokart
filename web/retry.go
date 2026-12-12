@@ -8,6 +8,8 @@ import (
 	"math"
 	"math/rand"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -50,11 +52,15 @@ type RetryTransport struct {
 	JitterRand func() float64
 }
 
+// defaultRetryTransport is shared so the default connection pool survives
+// successive RoundTrip calls. http.Transport supports concurrent use.
+var defaultRetryTransport = Transport()
+
 func (t *RetryTransport) next() http.RoundTripper {
 	if t.Next != nil {
 		return t.Next
 	}
-	return Transport()
+	return defaultRetryTransport
 }
 
 func (t *RetryTransport) sleep(ctx context.Context, d time.Duration) error {
@@ -72,11 +78,15 @@ func (t *RetryTransport) sleep(ctx context.Context, d time.Duration) error {
 }
 
 // RoundTrip executes the request, retrying transient failures with
-// jittered exponential backoff: base/2 + uniform(0, base/2) where
-// base = min(Initial * 2^attempt, MaxDelay).
+// jittered exponential backoff. A valid Retry-After sets a minimum wait.
+// If the wait exceeds the effective delay cap or cannot fit before the
+// request deadline, the current response is returned with its body readable.
 func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	attempts := t.Attempts
 	if attempts < 1 {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
 		return nil, errors.New("retry transport: attempts must be positive")
 	}
 	next := t.next()
@@ -93,26 +103,18 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if attempt == attempts || hasBody && req.GetBody == nil {
 			return resp, err
 		}
+		wait, fits := t.retryDelay(resp, attempt, time.Now())
+		if deadline, ok := ctx.Deadline(); ok && wait >= time.Until(deadline) && ctx.Err() == nil {
+			fits = false
+		}
+		if !fits {
+			return resp, err
+		}
 		if resp != nil && resp.Body != nil {
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 			_ = resp.Body.Close()
 		}
-		delay := t.Initial
-		if delay < 1 {
-			delay = 100 * time.Millisecond
-		}
-		maxDelay := t.MaxDelay
-		if maxDelay < delay {
-			maxDelay = delay
-		}
-		base := math.Min(float64(delay)*math.Pow(2, float64(attempt-1)), float64(maxDelay))
-		var jitter float64
-		if t.JitterRand != nil {
-			jitter = t.JitterRand()
-		} else {
-			jitter = 0.5 + rand.Float64()*0.25 //nolint:gosec // jitter, not security
-		}
-		if err := t.sleep(ctx, time.Duration(base*jitter)); err != nil {
+		if err := t.sleep(ctx, wait); err != nil {
 			return nil, err
 		}
 		attemptReq = req.Clone(ctx)
@@ -125,6 +127,45 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	}
 	return nil, err
+}
+
+// retryDelay returns false when the server asks for longer than the delay cap.
+func (t *RetryTransport) retryDelay(resp *http.Response, attempt int, now time.Time) (time.Duration, bool) {
+	delay := t.Initial
+	if delay < 1 {
+		delay = 100 * time.Millisecond
+	}
+	maxDelay := t.MaxDelay
+	if maxDelay <= 0 {
+		maxDelay = delay
+	}
+	base := math.Min(float64(delay)*math.Pow(2, float64(attempt-1)), float64(maxDelay))
+	var jitter float64
+	if t.JitterRand != nil {
+		jitter = t.JitterRand()
+	} else {
+		jitter = 0.5 + rand.Float64()*0.25 //nolint:gosec // jitter, not security
+	}
+	wait := time.Duration(base * jitter)
+	if resp == nil {
+		return wait, true
+	}
+	value := strings.TrimSpace(resp.Header.Get("Retry-After"))
+	if value == "" {
+		return wait, true
+	}
+	if strings.Trim(value, "0123456789") == "" {
+		seconds, err := strconv.ParseUint(value, 10, 64)
+		if err != nil || seconds > uint64(maxDelay/time.Second) {
+			return 0, false
+		}
+		return max(wait, time.Duration(seconds)*time.Second), true
+	}
+	if date, err := http.ParseTime(value); err == nil {
+		serverWait := date.Sub(now)
+		return max(wait, serverWait), serverWait <= maxDelay
+	}
+	return wait, true
 }
 
 // NewRetryClient returns an *http.Client whose transport retries

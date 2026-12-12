@@ -8,28 +8,15 @@ import (
 	"testing"
 )
 
-type diagnosticRunner struct {
-	t      *testing.T
-	output string
-	err    error
-}
-
-func (runner diagnosticRunner) Run(_ context.Context, command Command) error {
-	runner.t.Helper()
-	for _, writer := range []io.Writer{command.Stdout, command.Stderr} {
-		written, err := io.WriteString(writer, runner.output)
-		if err != nil || written != len(runner.output) {
-			runner.t.Fatalf("output was not drained: wrote %d of %d bytes, error %v", written, len(runner.output), err)
-		}
-	}
-	return runner.err
-}
-
 func TestRunGoCommandBoundsFailureOutput(t *testing.T) {
 	t.Parallel()
 	failure := errors.New("exit status 1")
-	service := New(Dependencies{Runner: diagnosticRunner{t: t, output: strings.Repeat("x", 1<<20), err: failure}})
-	err := service.runGoCommand(context.Background(), t.TempDir(), Runtime{}, "test", "./...")
+	dir := t.TempDir()
+	step := goStep("test", "./...")
+	step.stdout = strings.Repeat("x", 1<<20)
+	step.stderr, step.err = step.stdout, failure
+	service := New(Dependencies{Runner: newScriptedRunner(t, dir, step)})
+	err := service.runGoCommand(context.Background(), dir, Runtime{}, "test", "./...")
 	want := "go test ./... failed: exit status 1\n" + strings.Repeat("x", 4096) + "\n... (truncated)"
 	if err == nil || err.Error() != want || !errors.Is(err, failure) {
 		t.Fatalf("unexpected bounded diagnostic: %v", err)
@@ -38,8 +25,12 @@ func TestRunGoCommandBoundsFailureOutput(t *testing.T) {
 
 func TestRunGoCommandKeepsShortOutputFormatting(t *testing.T) {
 	t.Parallel()
-	service := New(Dependencies{Runner: diagnosticRunner{t: t, output: " detail \n", err: errors.New("exit status 1")}})
-	err := service.runGoCommand(context.Background(), t.TempDir(), Runtime{}, "test", "./...")
+	dir := t.TempDir()
+	step := goStep("test", "./...")
+	step.stdout = " detail \n"
+	step.stderr, step.err = step.stdout, errors.New("exit status 1")
+	service := New(Dependencies{Runner: newScriptedRunner(t, dir, step)})
+	err := service.runGoCommand(context.Background(), dir, Runtime{}, "test", "./...")
 	if err == nil || err.Error() != "go test ./... failed: exit status 1\ndetail \n detail" {
 		t.Fatalf("unexpected short diagnostic: %v", err)
 	}

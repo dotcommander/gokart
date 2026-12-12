@@ -1,10 +1,5 @@
 //go:build ignore
 
-// Example: Cross-process coordination with gokart/fslock.
-//
-// Advisory locks only exclude processes that also acquire the same lock.
-// Unix only; other platforms return fslock.ErrUnsupported.
-//
 // Run with: go run docs/examples/fslock/main.go
 package main
 
@@ -13,28 +8,52 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 
 	"github.com/dotcommander/gokart/fslock"
 )
 
-func main() {
-	lockPath := fmt.Sprintf("%s/example.lock", os.TempDir())
-
-	// nonblocking=true: fail fast with ErrLocked instead of waiting.
-	lock, err := fslock.Acquire(lockPath, true)
+// scheduled runs job once if this process can acquire the host-local lock.
+// Leave the file in place so all invocations continue to lock the same inode.
+func scheduled(dir string, job func() error) (skipped bool, err error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return false, err
+	}
+	lock, err := fslock.Acquire(filepath.Join(dir, "scheduled.lock"), true)
+	if errors.Is(err, fslock.ErrLocked) {
+		return true, nil
+	}
 	if err != nil {
-		if errors.Is(err, fslock.ErrLocked) {
-			fmt.Println("another process holds the lock; exiting")
-			return
+		return false, err
+	}
+	defer func() { err = errors.Join(err, lock.Unlock()) }()
+	return false, job()
+}
+
+func run() error {
+	dir := os.Getenv("GOKART_JOB_DIR")
+	if dir == "" {
+		base, err := os.UserConfigDir()
+		if err != nil {
+			return err
 		}
+		dir = filepath.Join(base, "gokart-scheduled-example")
+	}
+	if !filepath.IsAbs(dir) {
+		return errors.New("GOKART_JOB_DIR must be an absolute directory")
+	}
+	skipped, err := scheduled(dir, func() error {
+		_, err := fmt.Println("running scheduled job")
+		return err
+	})
+	if err == nil && skipped {
+		_, err = fmt.Println("skipped: job already running")
+	}
+	return err
+}
+
+func main() {
+	if err := run(); err != nil {
 		log.Fatal(err)
 	}
-	defer func() { _ = lock.Unlock() }() // idempotent; Close is an alias
-
-	// Critical section: only one process is here at a time.
-	fmt.Println("holding the lock; doing exclusive work…")
-
-	// To wait instead of failing, pass false:
-	//   lock, err := fslock.Acquire(lockPath, false)
-	_ = lock
 }

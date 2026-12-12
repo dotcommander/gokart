@@ -99,3 +99,48 @@ func TestRememberMethodsUseIndependentFlights(t *testing.T) {
 		})
 	}
 }
+
+type failedRecheckHook struct {
+	missOnlyHook
+	calls int
+	err   error
+}
+
+func (h *failedRecheckHook) ProcessHook(redis.ProcessHook) redis.ProcessHook {
+	return func(_ context.Context, cmd redis.Cmder) error {
+		h.calls++
+		if cmd.Name() != "get" {
+			return fmt.Errorf("unexpected command %s", cmd.Name())
+		}
+		if h.calls == 1 {
+			return redis.Nil
+		}
+		return h.err
+	}
+}
+
+func TestRememberRecheckError(t *testing.T) {
+	for _, method := range []string{"Remember", "RememberJSON"} {
+		t.Run(method, func(t *testing.T) {
+			client := redis.NewClient(&redis.Options{})
+			defer client.Close()
+			hook := &failedRecheckHook{err: context.DeadlineExceeded}
+			client.AddHook(hook)
+			c := &Cache{client: client}
+			load := func() (any, error) {
+				t.Error("loader called after failed recheck")
+				return "replacement", nil
+			}
+			var err error
+			if method == "Remember" {
+				_, err = c.Remember(t.Context(), "key", time.Minute, load)
+			} else {
+				var dest string
+				err = c.RememberJSON(t.Context(), "key", time.Minute, &dest, load)
+			}
+			if err != hook.err || hook.calls != 2 {
+				t.Fatalf("got err=%v commands=%d, want recheck error after two GETs", err, hook.calls)
+			}
+		})
+	}
+}

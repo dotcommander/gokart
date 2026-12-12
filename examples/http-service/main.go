@@ -9,7 +9,7 @@ import (
 	"github.com/dotcommander/gokart/web"
 )
 
-func main() {
+func newHandler() http.Handler {
 	// Create router with standard middleware
 	router := web.NewRouter(web.RouterConfig{
 		Middleware: web.StandardMiddleware,
@@ -30,8 +30,12 @@ func main() {
 		web.JSON(w, map[string]string{"message": "Hello, " + name + "!"})
 	})
 
+	return router
+}
+
+func main() {
 	log.Println("Server starting on :8080")
-	if err := web.ListenAndServeWithTimeout(":8080", router, 10*time.Second); err != nil {
+	if err := web.ListenAndServeWithTimeout(":8080", newHandler(), 10*time.Second); err != nil {
 		log.Fatal(err)
 	}
 }

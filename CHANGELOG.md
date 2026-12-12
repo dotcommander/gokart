@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.19.0 (2026-12-12)
+
+### Added
+- HTTP retries now honor `Retry-After` in seconds or HTTP date format. If the wait exceeds the delay cap or cannot fit before the request deadline, the caller receives the current response with its body readable.
+- SQLite-only scaffolds include `testutil.SQLite(t)` for isolated databases with automatic cleanup. Generated SQLite applications escape special characters in file paths.
+- New runnable examples cover route testing, retries, ordered concurrency, cursor pagination, scheduled jobs, schema upgrades and offline S3 request signing.
+
+### Changed
+- Send exactly one JSON value per request. The web binder rejects trailing values and malformed suffixes. `BindAndValidate` returns nested field paths; update clients that expect only leaf names. `ValidationErrors` uses full namespaces for duplicate names.
+- Set `ConnMaxLifetime` to zero for in-memory SQLite databases. This is now the default for memory mode; positive lifetimes are rejected to avoid losing data when connections expire.
+
+### Fixed
+- Roll back PostgreSQL and SQLite transactions when a callback exits via `runtime.Goexit`. Propagate Redis recheck errors instead of treating them as cache misses.
+- Reuse the default HTTP retry connection pool and close request bodies when the attempt count is invalid.
+- Cancel generator subprocess groups on Unix and bound the wait for output pipes. Check existing config files without reading their contents into memory.
+
 ## v0.18.1 (2026-12-02)
 
 ### Fixed

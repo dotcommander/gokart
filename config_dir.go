@@ -41,7 +41,7 @@ func EnsureConfigDir(appName string, defaultContent []byte) error {
 	if err != nil {
 		return err
 	}
-	if _, err := readOrCreateFile(filepath.Join(dir, "config.yaml"), defaultContent, 0o644); err != nil {
+	if err := ensureFile(filepath.Join(dir, "config.yaml"), defaultContent, 0o644); err != nil {
 		return fmt.Errorf("initialize config file: %w", err)
 	}
 	return nil

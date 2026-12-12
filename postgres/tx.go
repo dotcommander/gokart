@@ -17,14 +17,20 @@ func runTx[T any](begin func() (T, error), rollback func(T) error, commit func(T
 		return fmt.Errorf("begin transaction: %w", err)
 	}
 
+	finished := false
 	defer func() {
 		if p := recover(); p != nil {
 			_ = rollback(tx)
 			panic(p)
 		}
+		if !finished {
+			// Goexit runs defers but does not produce a recoverable panic.
+			_ = rollback(tx)
+		}
 	}()
 
 	if err := fn(tx); err != nil {
+		finished = true
 		if rbErr := rollback(tx); rbErr != nil {
 			return errors.Join(fmt.Errorf("rollback failed: %w", rbErr), err)
 		}
@@ -32,8 +38,10 @@ func runTx[T any](begin func() (T, error), rollback func(T) error, commit func(T
 	}
 
 	if err := commit(tx); err != nil {
+		finished = true
 		return fmt.Errorf("commit transaction: %w", err)
 	}
 
+	finished = true
 	return nil
 }

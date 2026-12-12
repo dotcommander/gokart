@@ -80,6 +80,8 @@ func renderIntegrationFiles(data TemplateData) (map[string][]byte, error) {
 	}{
 		{templateRootStructured + "/internal/app/context.go.tmpl", appContextPath},
 		{templateRootStructured + "/internal/commands/root.go.tmpl", commandsRootPath},
+		{templateRootStructured + "/internal/testutil/sqlite.go.tmpl", "internal/testutil/sqlite.go"},
+		{templateRootStructured + "/internal/testutil/sqlite_test.go.tmpl", "internal/testutil/sqlite_test.go"},
 	}
 
 	for _, tp := range templatePaths {

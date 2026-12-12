@@ -2,6 +2,8 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 
 	"github.com/go-playground/validator/v10"
@@ -32,7 +34,18 @@ func BindJSONWithLimit(r *http.Request, dst any, limit int64) error {
 		// a writer in scope (rare) still get the body cap.
 		r.Body = http.MaxBytesReader(nil, r.Body, limit)
 	}
-	return json.NewDecoder(r.Body).Decode(dst)
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(dst); err != nil {
+		return err
+	}
+	var extra json.RawMessage
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return errors.New("request body must contain exactly one JSON value")
+	}
+	return nil
 }
 
 // BindAndValidate decodes a JSON request body and validates it.
@@ -63,7 +76,7 @@ func BindAndValidate(r *http.Request, v *validator.Validate, dst any) (map[strin
 	}
 
 	if err := v.Struct(dst); err != nil {
-		if fields := ValidationErrors(err); fields != nil {
+		if fields := boundValidationErrors(err, dst); fields != nil {
 			return fields, nil
 		}
 		return nil, err
