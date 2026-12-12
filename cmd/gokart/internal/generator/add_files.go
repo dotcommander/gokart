@@ -126,7 +126,7 @@ func managedContentMatches(manifest *scaffoldManifest, file plannedFile) bool {
 	for _, entry := range manifest.Files {
 		if entry.Path == file.RelPath {
 			// A skip records what the user kept, not permission to replace it.
-			return entry.Action != "skip" && entry.ContentSHA256 == sha256Hex(file.Existing)
+			return entry.Action != string(ExistingFilePolicySkip) && entry.ContentSHA256 == sha256Hex(file.Existing)
 		}
 	}
 	return false
