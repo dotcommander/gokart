@@ -121,6 +121,15 @@ func loadConfig(cli CLI, workingDir, userConfigDir, systemConfigRoot string) (*v
 		if cli.Config != "" || !errors.As(err, &notFound) {
 			return nil, err
 		}
+		{{- if .UseGlobal }}
+		// Only fall back to the bootstrap file after all app-named paths miss.
+		if userConfigDir != "" {
+			v.SetConfigFile(filepath.Join(userConfigDir, "{{.Name}}", "config.yaml"))
+			if err := v.ReadInConfig(); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+		}
+		{{- end }}
 	}
 	if cli.Verbose != nil {
 		v.Set("verbose", *cli.Verbose)

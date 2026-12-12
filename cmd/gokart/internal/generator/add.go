@@ -123,14 +123,6 @@ func integrationDependencies(data TemplateData) []string {
 
 type addCommandOutput = AddResult
 
-type fileSafetyResult int
-
-const (
-	fileSafetyCreate   fileSafetyResult = iota // file doesn't exist → create
-	fileSafetySafe                             // hash matches manifest → safe overwrite
-	fileSafetyConflict                         // hash differs → conflict
-)
-
 func isFlatProject(manifest *scaffoldManifest) bool {
 	return manifest.TemplateRoot == templateRootFlat || manifest.Mode == modeFlat
 }
@@ -236,7 +228,13 @@ func inferTemplateData(manifest *scaffoldManifest, dir string, current *manifest
 		}
 	}
 
-	name := filepath.Base(module)
+	name := manifest.ProjectName
+	if name == "" {
+		name = legacyProjectName(dir, module)
+	}
+	if !projectNamePattern.MatchString(name) {
+		return TemplateData{}, fmt.Errorf("invalid manifest project name %q", name)
+	}
 
 	// Determine UseGlobal
 	useGlobal := false

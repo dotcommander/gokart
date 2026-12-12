@@ -14,6 +14,7 @@ Everything in `notes` belongs to you. The manifest only records which generated 
 |---|---|---|
 | `cmd/main.go` | You | Created once; never rewritten by `add` |
 | `internal/actions/**` | You | Put business behavior here |
+| `internal/testutil/**` | You | SQLite fixtures are generated only during initial scaffolding, never by `add` |
 | command files except `root.go` | You | Put commands and flags here |
 | `internal/app/context.go` | Shared rewrite boundary | `add` may re-render it |
 | `internal/commands/root.go` | Shared rewrite boundary | `add` may re-render it |
@@ -26,7 +27,7 @@ New command, action, service, and repository files are safe extension seams. If 
 
 ## Manifests and conflicts
 
-Managed scaffolds record SHA-256 hashes. Before replacing the two wiring files, `gokart add` compares them with their recorded hashes. A matching file is safe to rewrite; a changed or untracked rewrite target is a conflict.
+Managed scaffolds record SHA-256 hashes. Before replacing the two wiring files, `gokart add` compares them with their recorded hashes. A matching managed file is safe to rewrite. Changed, untracked, or previously skipped files are conflicts. Even with `--force`, `add` and `detach` stop if a rewrite target changes after planning.
 
 - `--dry-run` previews changes.
 - `--force` discards conflicting edits in rewrite targets; copy or commit your edits first.

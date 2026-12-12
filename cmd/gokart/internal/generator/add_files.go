@@ -8,12 +8,39 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
+
+// Older manifests do not store the CLI name. Prefer the generated Kong
+// declaration, which survives directory moves and custom module paths.
+func legacyProjectName(dir, module string) string {
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, commandsRootPath), nil, 0)
+	if err != nil {
+		return filepath.Base(module)
+	}
+	for call := range ast.Preorder(file) {
+		invocation, ok := call.(*ast.CallExpr)
+		if !ok || len(invocation.Args) != 1 {
+			continue
+		}
+		selector, ok := invocation.Fun.(*ast.SelectorExpr)
+		if !ok || selector.Sel.Name != "Name" {
+			continue
+		}
+		pkg, ok := selector.X.(*ast.Ident)
+		arg, literal := invocation.Args[0].(*ast.BasicLit)
+		if ok && pkg.Name == "kong" && literal && arg.Kind == token.STRING {
+			if name, err := strconv.Unquote(arg.Value); err == nil {
+				return name
+			}
+		}
+	}
+	return filepath.Base(module)
+}
 
 func hasLegacyGreetAppField(path string) bool {
 	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
@@ -80,8 +107,6 @@ func renderIntegrationFiles(data TemplateData) (map[string][]byte, error) {
 	}{
 		{templateRootStructured + "/internal/app/context.go.tmpl", appContextPath},
 		{templateRootStructured + "/internal/commands/root.go.tmpl", commandsRootPath},
-		{templateRootStructured + "/internal/testutil/sqlite.go.tmpl", "internal/testutil/sqlite.go"},
-		{templateRootStructured + "/internal/testutil/sqlite_test.go.tmpl", "internal/testutil/sqlite_test.go"},
 	}
 
 	for _, tp := range templatePaths {
@@ -97,26 +122,14 @@ func renderIntegrationFiles(data TemplateData) (map[string][]byte, error) {
 	return result, nil
 }
 
-func checkFileSafety(dir, relPath string, manifest *scaffoldManifest) fileSafetyResult {
-	fullPath := filepath.Join(dir, relPath)
-	existing, err := os.ReadFile(fullPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return fileSafetyCreate
-		}
-		return fileSafetyConflict
-	}
-
-	currentHash := sha256Hex(existing)
-	for _, f := range manifest.Files {
-		if f.Path == relPath {
-			if f.ContentSHA256 == currentHash {
-				return fileSafetySafe
-			}
-			return fileSafetyConflict
+func managedContentMatches(manifest *scaffoldManifest, file plannedFile) bool {
+	for _, entry := range manifest.Files {
+		if entry.Path == file.RelPath {
+			// A skip records what the user kept, not permission to replace it.
+			return entry.Action != "skip" && entry.ContentSHA256 == sha256Hex(file.Existing)
 		}
 	}
-	return fileSafetyConflict
+	return false
 }
 
 func (s *Service) addGoDependencies(ctx context.Context, dir string, integrations []string, runtime Runtime, checks *[]CheckResult) error {
@@ -144,6 +157,7 @@ func (s *Service) addGoDependencies(ctx context.Context, dir string, integration
 
 func renderAddManifest(manifest *scaffoldManifest, data TemplateData, renderedFiles map[string][]byte) ([]byte, error) {
 	manifest.Version = scaffoldManifestV2
+	manifest.ProjectName = data.Name
 	manifest.Integrations = &manifestIntegrations{
 		SQLite: data.UseSQLite, Postgres: data.UsePostgres, AI: data.UseAI, Redis: data.UseRedis,
 	}

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -148,10 +149,22 @@ func TestNewDefault_NonNil(t *testing.T) {
 	}
 }
 
-func TestPath_TempDirWithLogSuffix(t *testing.T) {
-	t.Parallel()
+// File tests run serially because they override process-wide directory settings.
+func isolateLogs(t *testing.T) string {
+	t.Helper()
+	base := t.TempDir()
+	t.Setenv("TMPDIR", base)
+	t.Setenv("LocalAppData", base)
+	return base
+}
+
+func TestPath_PrivateDirectoryWithLogSuffix(t *testing.T) {
+	base := isolateLogs(t)
 	got := Path("myapp")
-	want := filepath.Join(os.TempDir(), "myapp.log")
+	if filepath.Dir(filepath.Dir(got)) != base {
+		t.Fatalf("expected private subdirectory under %s, got %s", base, got)
+	}
+	want := filepath.Join(logDirectory(), "myapp.log")
 	if got != want {
 		t.Errorf("Path(%q) = %q, want %q", "myapp", got, want)
 	}
@@ -163,21 +176,15 @@ func TestPath_PreservesAppName(t *testing.T) {
 	if !strings.HasSuffix(got, "weird-app_1.log") {
 		t.Errorf("Path(%q) = %q, missing expected suffix", "weird-app_1", got)
 	}
-	if filepath.Dir(got) != filepath.Clean(os.TempDir()) {
-		t.Errorf("Path dir = %q, want %q", filepath.Dir(got), filepath.Clean(os.TempDir()))
+	if filepath.Dir(got) != logDirectory() {
+		t.Errorf("Path dir = %q, want %q", filepath.Dir(got), logDirectory())
 	}
 }
 
 func TestNewFile_WritesJSONToTempPath(t *testing.T) {
-	t.Parallel()
-	// Use a unique app name per test run to avoid cross-test contamination
-	// of the shared /tmp/<app>.log file.
+	isolateLogs(t)
 	appName := "gokart-logger-test-" + t.Name()
 	path := Path(appName)
-
-	// Clean any stale file from prior runs.
-	_ = os.Remove(path)
-	t.Cleanup(func() { _ = os.Remove(path) })
 
 	log, cleanup, err := NewFile(appName)
 	if err != nil {
@@ -232,11 +239,8 @@ func TestNewFile_WritesJSONToTempPath(t *testing.T) {
 }
 
 func TestNewFile_CleanupIsIdempotentSafe(t *testing.T) {
-	t.Parallel()
+	isolateLogs(t)
 	appName := "gokart-logger-cleanup-" + t.Name()
-	path := Path(appName)
-	_ = os.Remove(path)
-	t.Cleanup(func() { _ = os.Remove(path) })
 
 	_, cleanup, err := NewFile(appName)
 	if err != nil {
@@ -255,11 +259,9 @@ func TestNewFile_CleanupIsIdempotentSafe(t *testing.T) {
 }
 
 func TestNewFile_AppendsToExistingFile(t *testing.T) {
-	t.Parallel()
+	isolateLogs(t)
 	appName := "gokart-logger-append-" + t.Name()
 	path := Path(appName)
-	_ = os.Remove(path)
-	t.Cleanup(func() { _ = os.Remove(path) })
 
 	// First session writes one event.
 	log1, cleanup1, err := NewFile(appName)
@@ -291,11 +293,15 @@ func TestNewFile_AppendsToExistingFile(t *testing.T) {
 }
 
 func TestNewFile_SecuresPermissions(t *testing.T) {
-	t.Parallel()
+	isolateLogs(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows uses ACLs, not Unix permission bits")
+	}
 	appName := "gokart-logger-perms-" + t.Name()
 	path := Path(appName)
-	_ = os.Remove(path)
-	t.Cleanup(func() { _ = os.Remove(path) })
+	if err := os.Mkdir(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
 
 	// Pre-create with permissive mode to simulate an older-version file.
 	if err := os.WriteFile(path, nil, 0644); err != nil {
@@ -326,11 +332,9 @@ func TestNewFile_RejectsUnsafeAppName(t *testing.T) {
 }
 
 func TestSetTUIHandler_InstallsDefaultAndWritesFile(t *testing.T) {
-	t.Parallel()
+	isolateLogs(t)
 	appName := "gokart-logger-tui-" + t.Name()
 	path := Path(appName)
-	_ = os.Remove(path)
-	t.Cleanup(func() { _ = os.Remove(path) })
 
 	prev := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(prev) })
@@ -355,7 +359,7 @@ func TestSetTUIHandler_InstallsDefaultAndWritesFile(t *testing.T) {
 }
 
 func TestSetTUIHandler_InvalidNameFallsBackToDiscard(t *testing.T) {
-	t.Parallel()
+	// Serial: changes the process-wide slog default.
 	prev := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(prev) })
 

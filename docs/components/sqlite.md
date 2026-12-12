@@ -38,6 +38,8 @@ effective, err := sqlite.ResolveConfig(cfg)
 db, err := sqlite.OpenWithConfig(ctx, cfg)
 ```
 
+Memory databases default to zero connection lifetime and reject positive lifetimes. Private memory databases (`:memory:`, `file::memory:`, or `file:name?mode=memory`) require one open and one idle connection. To share a memory database across connections, use a URI such as `file:name?mode=memory&cache=shared`. Closing the last connection discards the database.
+
 `ReadHeavyConfig` uses a 20,000 KiB cache, a 30 GB mmap limit, 10 open connections, and 5 idle connections. `ReadOnlyConfig` and `ImmutableConfig` are templates; set `Path` before opening.
 
 `Config` exposes `Path`, `Mode`, `WALMode`, `JournalMode`, `Synchronous`, `BusyTimeout`, `MaxOpenConns`, `MaxIdleConns`, `ConnMaxLifetime`, `ForeignKeys`, `CacheSizeKB`, and `MmapSizeBytes`. `ResolveConfig` validates conflicting modes and returns the effective values.
@@ -135,7 +137,7 @@ foreignKeys, err := sqlite.ForeignKeyCheck(ctx, db)
 stats, err := sqlite.Inspect(ctx, db, "app.db")
 ```
 
-Maintenance APIs include `VacuumInto`, `Backup`, and `WALCheckpoint`. For plain `PRAGMA optimize` or `VACUUM`, call `db.ExecContext` directly. `BackupOptions{Overwrite:true}` permits replacing the destination.
+Maintenance APIs include `VacuumInto`, `Backup`, and `WALCheckpoint`. For plain `PRAGMA optimize` or `VACUUM`, call `db.ExecContext` directly. `Backup` writes to a private temporary sibling and verifies it before publication. `BackupOptions{Overwrite:true}` permits replacing an unrelated destination, but rejects the live database and files attached to the backup connection, including symbolic and hard links to them.
 
 ## Retry lock contention
 

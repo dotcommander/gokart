@@ -93,7 +93,7 @@ log.Info("request handled", "method", "GET", "path", "/api/users", "status", 200
 
 ### `NewFile(appName string) (*slog.Logger, func(), error)`
 
-Creates a logger that appends JSON-formatted logs to `/tmp/<appName>.log`. Always runs at `debug` level — the file captures everything.
+Creates a logger that appends JSON-formatted logs to `logger.Path(appName)`. Always runs at `debug` level — the file captures everything.
 
 This is the correct logger for TUI applications, CLI tools with progress output, and any program where writing to stderr would corrupt the terminal display.
 
@@ -107,19 +107,16 @@ defer cleanup()
 log.Info("application started")
 log.Debug("config loaded", "path", cfgPath)
 
-// Tail the log from another terminal while the app runs:
-// tail -f /tmp/myapp.log
+// Report logger.Path("myapp") before starting the terminal UI.
 ```
 
 The returned cleanup function closes the underlying file. Always defer it immediately after checking the error.
 
-**Log file location:** `os.TempDir()/<appName>.log`
+**Log file location and permissions**
 
-| Platform | Path |
-|----------|------|
-| macOS | `/tmp/myapp.log` |
-| Linux | `/tmp/myapp.log` |
-| Windows | `%TEMP%\myapp.log` |
+- Unix: `os.TempDir()/gokart-logs-<effective UID>/<appName>.log`. The directory must belong to the effective user and have mode `0700`. An existing regular log owned by that user with one link keeps its contents and is tightened to `0600` before logging.
+- Windows: `%LocalAppData%\gokart-logs\<appName>.log`. Use a private user profile: access depends on inherited Windows ACLs. The logger checks the owner SID and file link count.
+- The logger rejects directory or file symlinks, nonregular files and hard-linked files. Platforms without ownership support fail closed. `NewFile` does not move, open, or change old logs directly under `os.TempDir()`. Inspect those separately before archiving or deleting them.
 
 ---
 
@@ -142,7 +139,7 @@ Go's default `slog` handler writes to **stderr**, so a single `slog.Warn` at run
 
 ### `Path(appName string) string`
 
-Returns the path where `NewFile` writes logs, without opening the file. Useful for printing the log location at startup or in help text.
+Returns the path where `NewFile` writes logs, without creating or validating the directory or file. Returns an empty string for invalid names or an unavailable user location. Useful for printing the log location at startup or in help text.
 
 ```go
 log, cleanup, err := logger.NewFile("myapp")
@@ -152,7 +149,7 @@ if err != nil {
 defer cleanup()
 
 fmt.Fprintf(os.Stderr, "Logging to %s\n", logger.Path("myapp"))
-// Output: Logging to /tmp/myapp.log
+// Example: Logging to /tmp/gokart-logs-1000/myapp.log
 ```
 
 ---
@@ -180,8 +177,8 @@ func main() {
 ```
 
 ```bash
-# In a second terminal while the app runs
-tail -f /tmp/mytui.log
+# Unix, with the same temporary directory and user as the application
+tail -f "${TMPDIR:-/tmp}/gokart-logs-$(id -u)/mytui.log"
 ```
 
 ### Pass the logger as a dependency
@@ -234,7 +231,7 @@ log := logger.New(logger.Config{Level: cfg.LogLevel})
 | `Config` | struct | Logger configuration: level, format, output |
 | `New(cfg Config)` | func | Creates logger with explicit config |
 | `NewDefault()` | func | Creates logger with info/JSON/stderr defaults |
-| `NewFile(appName string)` | func | Creates file logger at `/tmp/<appName>.log` |
+| `NewFile(appName string)` | func | Creates a per-user file logger at `Path(appName)` |
 | `SetTUIHandler(appName string)` | func | Installs file logger as slog default for TUIs; `io.Discard` fallback on error |
 | `Path(appName string)` | func | Returns log file path without opening it |
 

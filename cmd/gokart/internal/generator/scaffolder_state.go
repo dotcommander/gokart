@@ -133,6 +133,16 @@ func rollbackActionToJournalEntry(targetRoot string, action rollbackAction) (app
 // Both a failed command and a restart reconcile the same intents, including
 // a rename that landed before its directory sync returned an error.
 func (j *applyJournal) rollback() error {
+	if err := j.restoreOriginals(); err != nil {
+		return err
+	}
+	if err := j.markCompleted(); err != nil {
+		return err
+	}
+	return j.cleanup()
+}
+
+func (j *applyJournal) restoreOriginals() error {
 	// Detect conflicts across the transaction before restoring any files.
 	// Recheck each destination immediately before its destructive operation.
 	for _, entry := range j.State.Actions {
@@ -152,10 +162,7 @@ func (j *applyJournal) rollback() error {
 			}
 		}
 	}
-	if err := j.markCompleted(); err != nil {
-		return err
-	}
-	return j.cleanup()
+	return nil
 }
 
 func restoreJournalEntry(path string, entry applyJournalEntry) error {

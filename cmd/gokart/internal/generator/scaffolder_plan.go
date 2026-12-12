@@ -89,6 +89,10 @@ func planFileAction(root, targetRoot, path string, rendered []byte, policy Exist
 		return plannedFile{}, "", err
 	}
 
+	return planDestination(targetRoot, outPath, rendered, policy)
+}
+
+func planDestination(targetRoot, outPath string, rendered []byte, policy ExistingFilePolicy) (plannedFile, string, error) {
 	destPath, err := safeDestinationPath(targetRoot, outPath)
 	if err != nil {
 		return plannedFile{}, "", err

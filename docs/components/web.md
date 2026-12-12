@@ -49,6 +49,7 @@ client := web.NewRetryClient(&web.RetryTransport{
 - **Classification:** `web.ShouldRetryHTTP` retries network errors, 408, 429, and 5xx; other 4xx are permanent caller errors. Custom policies implement `web.RetryPolicy`.
 - **Jitter (required):** the local backoff is `base × (0.5 + uniform(0, 0.25))`, where `base = min(Initial × 2^(attempt-1), MaxDelay)` on attempt `attempt` (first retry waits at least `Initial/2`, at most `3/4 × base`) — without jitter, simultaneous failures retry in lockstep and amplify the outage. The factor hook `JitterRand` overrides the uniform draw when set.
 - A valid `Retry-After` header (seconds or an HTTP date) sets a minimum wait. If that wait exceeds `MaxDelay`, or the resulting backoff reaches the request deadline, the caller gets the current response with its body readable. An unset delay cap defaults to `Initial` (100 ms by default).
+- **Response bodies:** Before backoff, the transport closes the discarded response without draining it. This avoids waiting for a stalled body but can prevent connection reuse. Cancellation during backoff stops the next attempt. The caller must close any returned response body.
 - **Replayability:** each retry clones the request and obtains a fresh body through `GetBody`. `http.NewRequestWithContext` supplies `GetBody` for `bytes.Reader`, `bytes.Buffer`, and `strings.Reader` bodies. A request with a nonempty body and no `GetBody` is attempted once, returning that response or error to the caller. A `GetBody` error stops retrying and is returned to the caller.
 
 ## See Also

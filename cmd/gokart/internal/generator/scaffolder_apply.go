@@ -44,7 +44,13 @@ func Apply(fsys fs.FS, root string, targetDir string, data TemplateData, opts Ap
 		if completeErr := journal.markCompleted(); completeErr != nil {
 			return completeErr
 		}
-		return journal.cleanup()
+		if err := journal.cleanup(); err != nil {
+			return err
+		}
+		if normalizedOpts.afterPublish != nil {
+			return normalizedOpts.afterPublish(result)
+		}
+		return nil
 	}
 
 	if normalizedOpts.DryRun {

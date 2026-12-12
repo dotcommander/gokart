@@ -24,9 +24,14 @@ func (s *Service) Create(ctx context.Context, request CreateRequest, runtime Run
 	}
 	result := createResultFromRequest(req)
 	if req.VerifyOnly {
-		result.VerifyRan = true
-		result.Mode = detectExistingMode(req.TargetDir)
-		err := s.verify(ctx, req.TargetDir, runtime, verificationPlan{Timeout: req.VerifyTimeout, Tidy: true, Build: true}, &result.Checks)
+		err := withTargetMutationLock(req.TargetDir, func() error {
+			result.VerifyRan = true
+			result.Mode = detectExistingMode(req.TargetDir)
+			return s.verify(ctx, req.TargetDir, runtime, verificationPlan{Timeout: req.VerifyTimeout, Tidy: true, Build: true}, &result.Checks)
+		})
+		if !result.VerifyRan {
+			return result, classifyScaffoldError(err)
+		}
 		result.VerifyPassed = err == nil
 		if err != nil {
 			return result, &OperationError{Kind: ErrorVerifyFailed, Err: fmt.Errorf("verification failed for %s: %w", req.TargetDir, err)}
@@ -35,8 +40,17 @@ func (s *Service) Create(ctx context.Context, request CreateRequest, runtime Run
 	}
 
 	runtime.report(EventScaffoldStart, fmt.Sprintf("%s %s project (%s preset): %s", scaffoldVerb(req.DryRun), req.Mode, req.Preset, req.ProjectName))
-	applyResult, err := scaffoldProject(req, newApplyOptions(req), s.deps.GeneratorVersion)
+	opts := newApplyOptions(req)
+	opts.afterPublish = func(applied *ApplyResult) error {
+		result.Result = applied
+		return s.finishPublishedProject(ctx, req, runtime, &result)
+	}
+	applyResult, err := scaffoldProject(req, opts, s.deps.GeneratorVersion)
 	if err != nil {
+		var op *OperationError
+		if errors.As(err, &op) {
+			return result, err
+		}
 		return result, classifyScaffoldError(err)
 	}
 	result.Result = applyResult
@@ -45,20 +59,6 @@ func (s *Service) Create(ctx context.Context, request CreateRequest, runtime Run
 		return s.completeDryRun(ctx, req, runtime, result)
 	}
 
-	if err := s.resolveDependencies(ctx, req, runtime, &result.Checks); err != nil {
-		recovery := s.dependencyRecoveryCommand(req)
-		return result, &OperationError{Kind: ErrorScaffoldFailed, Partial: true,
-			Err: fmt.Errorf("dependency preparation failed; generated files were kept; recover with: %s: %w", recovery, err)}
-	}
-	if req.Verify {
-		result.VerifyRan = true
-		verifyErr := s.verify(ctx, req.TargetDir, runtime, verificationPlan{Timeout: req.VerifyTimeout, Build: true}, &result.Checks)
-		result.VerifyPassed = verifyErr == nil
-		if verifyErr != nil {
-			return result, &OperationError{Kind: ErrorVerifyFailed, Partial: true,
-				Err: fmt.Errorf("project generated at %s, but verification failed: %w", req.TargetDir, verifyErr)}
-		}
-	}
 	result.NextDir = req.TargetDir
 	result.NextCommand = "go"
 	if req.Mode == modeFlat {
@@ -68,6 +68,24 @@ func (s *Service) Create(ctx context.Context, request CreateRequest, runtime Run
 	}
 	result.NextSteps = nextSteps(req, result.NextArgs)
 	return result, nil
+}
+
+func (s *Service) finishPublishedProject(ctx context.Context, req newRequest, runtime Runtime, result *CreateResult) error {
+	if err := s.resolveDependencies(ctx, req, runtime, &result.Checks); err != nil {
+		recovery := s.dependencyRecoveryCommand(req)
+		return &OperationError{Kind: ErrorScaffoldFailed, Partial: true,
+			Err: fmt.Errorf("dependency preparation failed; generated files were kept; recover with: %s: %w", recovery, err)}
+	}
+	if req.Verify {
+		result.VerifyRan = true
+		verifyErr := s.verify(ctx, req.TargetDir, runtime, verificationPlan{Timeout: req.VerifyTimeout, Build: true}, &result.Checks)
+		result.VerifyPassed = verifyErr == nil
+		if verifyErr != nil {
+			return &OperationError{Kind: ErrorVerifyFailed, Partial: true,
+				Err: fmt.Errorf("project generated at %s, but verification failed: %w", req.TargetDir, verifyErr)}
+		}
+	}
+	return nil
 }
 
 func (s *Service) completeDryRun(ctx context.Context, req newRequest, runtime Runtime, result CreateResult) (CreateResult, error) {

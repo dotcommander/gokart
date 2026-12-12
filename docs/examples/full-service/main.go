@@ -2,11 +2,11 @@
 
 // Example: Complete HTTP service combining multiple GoKart components.
 //
-// This example demonstrates a production-ready service pattern with:
+// This loopback-only example demonstrates:
 //   - Structured logging
 //   - Configuration from file + environment
 //   - PostgreSQL database with connection pooling
-//   - Redis caching with Remember pattern
+//   - Redis caching for individual users only
 //   - HTTP server with middleware and graceful shutdown
 //   - Health check and API endpoints
 //   - Transaction support
@@ -17,16 +17,20 @@
 //   - config.yaml file (or environment variables)
 //
 // Run with: go run main.go
+// Test offline with: go test main.go main_test.go
+// GET /api/users?after=42&limit=25 returns an array ordered by increasing ID.
+// Start without after, then pass the last ID until the array is empty.
+// The default and maximum page size is 100.
 package main
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"log"
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/dotcommander/gokart"
@@ -173,7 +177,7 @@ func run(ctx context.Context) error {
 	})
 
 	// Start server with graceful shutdown
-	addr := fmt.Sprintf(":%d", cfg.Port)
+	addr := listenAddr(cfg.Port)
 	appLog.Info("Server starting", "addr", addr)
 
 	if err := web.ListenAndServe(addr, router); err != nil {
@@ -222,32 +226,47 @@ func (app *App) healthHandler(w http.ResponseWriter, r *http.Request) {
 	web.JSONStatus(w, status, health)
 }
 
-// listUsersHandler returns all users (with caching)
+func listenAddr(port int) string {
+	return fmt.Sprintf("127.0.0.1:%d", port)
+}
+
+// Read pages directly: an in-flight list read could otherwise repopulate
+// the cache with a stale snapshot after a create commits.
 func (app *App) listUsersHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	// Try cache first
-	if app.cache != nil {
-		var users []User
-		err := app.cache.RememberJSON(ctx, "users:all", 5*time.Minute, &users, func() (interface{}, error) {
-			return app.fetchAllUsers(ctx)
-		})
-		if err == nil {
-			web.JSON(w, users)
-			return
-		}
-		app.log.Warn("Cache miss or error", "err", err)
-	}
-
-	// Fallback to database
 	if app.db == nil {
 		web.Error(w, http.StatusServiceUnavailable, "Database not available")
 		return
 	}
 
-	users, err := app.fetchAllUsers(ctx)
+	serveUserPage(w, r, app.db.Query, app.log)
+}
+
+type queryUsers func(context.Context, string, ...any) (pgx.Rows, error)
+
+func serveUserPage(w http.ResponseWriter, r *http.Request, query queryUsers, logger *slog.Logger) {
+	const maxLimit = 100
+	params := r.URL.Query()
+	after, limit := 0, maxLimit
+	if params.Has("after") {
+		id, err := strconv.ParseInt(params.Get("after"), 10, 32)
+		if err != nil || id < 0 {
+			web.Error(w, http.StatusBadRequest, "Invalid after ID")
+			return
+		}
+		after = int(id)
+	}
+	if params.Has("limit") {
+		n, err := strconv.Atoi(params.Get("limit"))
+		if err != nil || n < 1 {
+			web.Error(w, http.StatusBadRequest, "Invalid limit")
+			return
+		}
+		limit = min(n, maxLimit)
+	}
+
+	users, err := fetchUsers(r.Context(), query, after, limit)
 	if err != nil {
-		app.log.Error("Failed to fetch users", "err", err)
+		logger.Error("Failed to fetch users", "err", err)
 		web.Error(w, http.StatusInternalServerError, "Failed to fetch users")
 		return
 	}
@@ -341,30 +360,18 @@ func (app *App) createUserHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Invalidate cache
-	if app.cache != nil {
-		if err := app.cache.Client().Del(ctx, app.cache.Key("users:all")).Err(); err != nil {
-			app.log.Warn("Failed to invalidate users cache", "err", err)
-		}
-	}
-
 	app.log.Info("User created", "id", user.ID, "email", user.Email)
 	web.JSONStatus(w, http.StatusCreated, user)
 }
 
-// fetchAllUsers retrieves all users from the database
-func (app *App) fetchAllUsers(ctx context.Context) ([]User, error) {
-	if app.db == nil {
-		return nil, sql.ErrNoRows
-	}
-
-	rows, err := app.db.Query(ctx, "SELECT id, name, email, created_at FROM users ORDER BY id")
+func fetchUsers(ctx context.Context, query queryUsers, after, limit int) ([]User, error) {
+	rows, err := query(ctx, "SELECT id, name, email, created_at FROM users WHERE id > $1 ORDER BY id LIMIT $2", after, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var users []User
+	users := make([]User, 0, limit)
 	for rows.Next() {
 		var u User
 		if err := rows.Scan(&u.ID, &u.Name, &u.Email, &u.CreatedAt); err != nil {
