@@ -65,12 +65,14 @@ func (s *Service) verify(ctx context.Context, targetDir string, runtime Runtime,
 	return nil
 }
 
+const checkStatusFailed = "failed"
+
 func (s *Service) runCheckedGoCommand(ctx context.Context, dir string, runtime Runtime, checks *[]CheckResult, args ...string) error {
 	command := "go " + strings.Join(args, " ")
 	err := s.runGoCommand(ctx, dir, runtime, args...)
 	status := "passed"
 	if err != nil {
-		status = "failed"
+		status = checkStatusFailed
 	}
 	*checks = append(*checks, CheckResult{Command: command, Status: status})
 	return err
