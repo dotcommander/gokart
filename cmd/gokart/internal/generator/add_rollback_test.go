@@ -10,9 +10,10 @@ import (
 func TestAddRollbackRevertsWritesOnFailure(t *testing.T) {
 	t.Parallel()
 	dir := setupAddTestProject(t, setupAddTestOpts{Module: "example.com/myapp", ManifestVersion: scaffoldManifestV2, TemplateRoot: "templates/structured", Mode: modeStructured, ExtraFiles: map[string]string{"internal/existing.go": "package existing // ORIGINAL\n"}})
-	req := addRequest{Dir: dir}
-	plan := &addPlan{RenderedFiles: map[string][]byte{"internal/new.go": []byte("package generated\n"), "internal/existing.go": []byte("package existing // OVERWRITTEN\n")}, RenderedPaths: []string{"internal/existing.go", "internal/new.go"}}
-	journal, err := applyAddFileWrites(req, plan)
+	journal, err := applyAddFileWrites(dir, []plannedFile{
+		plannedTestWrite(t, dir, "internal/existing.go", "package existing // OVERWRITTEN\n"),
+		plannedTestWrite(t, dir, "internal/new.go", "package generated\n"),
+	})
 	if err != nil {
 		t.Fatalf("applyAddFileWrites: %v", err)
 	}
@@ -37,9 +38,9 @@ func TestAddRollbackPreservesEditAndResumes(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "wiring.go")
 	mustWrite(t, path, "original")
-	journal, err := applyAddFileWrites(addRequest{Dir: dir}, &addPlan{
-		RenderedPaths: []string{"wiring.go", "new.go"},
-		RenderedFiles: map[string][]byte{"wiring.go": []byte("generated"), "new.go": []byte("new")},
+	journal, err := applyAddFileWrites(dir, []plannedFile{
+		plannedTestWrite(t, dir, "wiring.go", "generated"),
+		plannedTestWrite(t, dir, "new.go", "new"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -131,6 +132,15 @@ func TestRecoverManifestWithWiring(t *testing.T) {
 			assertFileText(t, wiring, "previous wiring")
 		})
 	}
+}
+
+func plannedTestWrite(t *testing.T, dir, path, content string) plannedFile {
+	t.Helper()
+	file, err := planRewrite(dir, path, []byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return file
 }
 
 func assertFileText(t *testing.T, path, want string) {

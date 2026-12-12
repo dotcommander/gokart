@@ -186,7 +186,10 @@ func OpenSQLite(ctx context.Context, dbPath string) (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	db.SetConnMaxLifetime(time.Hour)
+	// Retiring the only connection destroys a private in-memory database.
+	if dbPath != ":memory:" {
+		db.SetConnMaxLifetime(time.Hour)
+	}
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("ping sqlite: %w", err)

@@ -80,7 +80,7 @@ func parseLevel(level string) slog.Level {
 // Returns the logger, a cleanup function to close the file, and any error.
 // The cleanup function should be deferred immediately after calling this.
 //
-// Log file location: {os.TempDir()}/{appName}.log
+// Use Path to locate the log in the user's private temporary directory.
 //
 // Example:
 //
@@ -91,23 +91,15 @@ func parseLevel(level string) slog.Level {
 //	defer cleanup()
 //
 //	log.Info("application started")
-//	// Logs written to /tmp/myapp.log (or equivalent)
+//	// Find the file with Path("myapp").
 func NewFile(appName string) (*slog.Logger, func(), error) {
-	if appName == "" || appName == "." || appName == ".." || appName != filepath.Base(appName) || strings.ContainsAny(appName, `/\\`) || strings.ContainsRune(appName, 0) {
+	path := Path(appName)
+	if path == "" {
 		return nil, func() {}, fmt.Errorf("invalid app name %q", appName)
 	}
-	path := Path(appName)
-
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	file, err := openLog(path)
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("open log file %s: %w", path, err)
-	}
-	// Tighten permissions on pre-existing files (created 0644 by older
-	// versions): logs can carry tokens and user data, so keep them
-	// owner-only even when the file already exists.
-	if err := file.Chmod(0600); err != nil {
-		_ = file.Close()
-		return nil, func() {}, fmt.Errorf("secure log file %s: %w", path, err)
 	}
 
 	handler := slog.NewJSONHandler(file, &slog.HandlerOptions{
@@ -131,7 +123,7 @@ func NewFile(appName string) (*slog.Logger, func(), error) {
 // or slog.Info at runtime splatters log text across the rendered
 // frame. Call SetTUIHandler before starting the TUI and keep it
 // installed for the TUI's lifetime. It opens the same file as
-// NewFile (os.TempDir()/appName.log, 0600) and installs it as the
+// NewFile (see Path) and installs it as the
 // default via slog.SetDefault, so library and third-party code
 // calling slog.Default() is redirected too. If the file cannot be
 // opened, it installs an io.Discard handler instead of leaving
@@ -159,12 +151,14 @@ func SetTUIHandler(appName string) (func(), error) {
 	return cleanup, nil
 }
 
-// Path returns the path where file logs are written.
-//
-// Example:
-//
-//	path := logger.Path("myapp")
-//	// Returns: /tmp/myapp.log (on Unix systems)
+// Path returns the log location without creating it, or "" for invalid names.
 func Path(appName string) string {
-	return filepath.Join(os.TempDir(), appName+".log")
+	if appName == "" || appName == "." || appName == ".." || appName != filepath.Base(appName) || strings.ContainsAny(appName, `/\\`) || strings.ContainsRune(appName, 0) || !filepath.IsLocal(appName+".log") {
+		return ""
+	}
+	dir := logDirectory()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, appName+".log")
 }

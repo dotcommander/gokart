@@ -16,9 +16,8 @@ const (
 )
 
 type detachPlan struct {
-	RenderedFiles map[string][]byte
-	RenderedPaths []string
-	GoModCoupled  bool
+	Writes       []plannedFile
+	GoModCoupled bool
 }
 
 // Detach rewrites generated GoKart wiring files to import upstream packages
@@ -61,8 +60,10 @@ func planDetach(req DetachRequest, result *DetachResult) (*detachPlan, error) {
 	if err := collectDetachFiles(req, manifest, rendered, plan, result); err != nil {
 		return nil, err
 	}
-	sort.Strings(plan.RenderedPaths)
-	result.FilesOverwritten = append(result.FilesOverwritten, plan.RenderedPaths...)
+	sort.Slice(plan.Writes, func(i, j int) bool { return plan.Writes[i].RelPath < plan.Writes[j].RelPath })
+	for _, file := range plan.Writes {
+		result.FilesOverwritten = append(result.FilesOverwritten, file.RelPath)
+	}
 	return plan, nil
 }
 
@@ -87,8 +88,8 @@ func detachManifest(req DetachRequest, result *DetachResult) (*scaffoldManifest,
 }
 
 func renderDetachData(manifest *scaffoldManifest, dir string) (map[string][]byte, error) {
-	_, current := detectCurrentIntegrations(manifest, dir)
-	data, err := inferTemplateData(manifest, dir, current, nil, manifest.Module)
+	module, current := detectCurrentIntegrations(manifest, dir)
+	data, err := inferTemplateData(manifest, dir, current, nil, module)
 	if err != nil {
 		return nil, wrapAddFlowError(fmt.Errorf("infer project state: %w", err), ErrorScaffoldFailed)
 	}
@@ -100,26 +101,18 @@ func renderDetachData(manifest *scaffoldManifest, dir string) (map[string][]byte
 }
 
 func collectDetachFiles(req DetachRequest, manifest *scaffoldManifest, rendered map[string][]byte, plan *detachPlan, result *DetachResult) error {
-	plan.RenderedFiles = make(map[string][]byte)
 	for relPath, content := range rendered {
-		existing, err := os.ReadFile(filepath.Join(req.Dir, relPath))
-		if os.IsNotExist(err) {
-			continue
-		}
+		file, err := planRewrite(req.Dir, relPath, content)
 		if err != nil {
-			return wrapAddFlowError(fmt.Errorf("read %s: %w", relPath, err), ErrorScaffoldFailed)
+			return wrapAddFlowError(err, ErrorScaffoldFailed)
 		}
-		if !bytes.Contains(existing, []byte(gokartImportPrefix)) {
+		if !bytes.Contains(file.Existing, []byte(gokartImportPrefix)) {
 			continue
 		}
-		if checkFileSafety(req.Dir, relPath, manifest) == fileSafetyConflict {
-			if !req.Force {
-				return &OperationError{Kind: ErrorExistingFileConflict, Conflicts: []string{relPath}, Err: fmt.Errorf("file %s has been modified (use --force to overwrite)", relPath)}
-			}
-			result.Warnings = append(result.Warnings, "force-overwriting modified file: "+relPath)
+		if err := approveRewrite(file, manifest, req.Force, &result.Warnings); err != nil {
+			return err
 		}
-		plan.RenderedFiles[relPath] = content
-		plan.RenderedPaths = append(plan.RenderedPaths, relPath)
+		plan.Writes = append(plan.Writes, file)
 	}
 	return nil
 }
@@ -163,12 +156,11 @@ func renderDetachFiles(data TemplateData) (map[string][]byte, error) {
 }
 
 func (s *Service) applyDetach(ctx context.Context, req DetachRequest, plan *detachPlan, result *DetachResult, runtime Runtime) error {
-	addReq := addRequest{Dir: req.Dir}
-	journal, err := applyAddFileWrites(addReq, &addPlan{RenderedFiles: plan.RenderedFiles, RenderedPaths: plan.RenderedPaths})
+	journal, err := applyAddFileWrites(req.Dir, plan.Writes)
 	if err != nil {
 		return err
 	}
-	if len(plan.RenderedPaths) > 0 || plan.GoModCoupled {
+	if len(plan.Writes) > 0 || plan.GoModCoupled {
 		err = journal.withDependencyFiles(func() error {
 			return s.runCheckedGoCommand(ctx, req.Dir, runtime, &result.Checks, "mod", "tidy")
 		})

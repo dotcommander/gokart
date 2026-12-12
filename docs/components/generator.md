@@ -167,6 +167,8 @@ The shorthand flags `--local` and `--global` are aliases for `--config-scope loc
 
 The default scope is `local` in both structured and flat mode. Use `--global` when you want generated config-dir bootstrap code. Scope never forces structured mode.
 
+Global bootstrap publishes a complete private file without replacing an existing one. It requires hard-link support in the config directory. Structured apps with integrations use an explicit config first. Otherwise they search for app-named files in the working, user, then system directories. Global apps fall back to the bootstrapped user `config.yaml` if none is found.
+
 ### Manifest
 
 Flat scaffolds never write `.gokart-manifest.json`. Structured scaffolds always
@@ -185,6 +187,8 @@ The default is to fail without writing and report the conflicts. Use
 write only missing ones. The two flags cannot be combined.
 
 ### Verification
+
+GoKart holds the target lock through dependency preparation and verification. `--verify-only` takes the same lock because it runs `go mod tidy`.
 
 Dependency preparation is mandatory for every new scaffold: GoKart runs the
 pinned `go get` operation and `go mod tidy` once, even with `--no-verify`. A
@@ -291,7 +295,7 @@ changes.
 It does not re-scaffold the whole project, but dependency and manifest updates
 can mutate other files. Specifically:
 
-1. Reads `.gokart-manifest.json` to learn the current project state (module path, existing integrations, config scope).
+1. Reads `.gokart-manifest.json` to learn the current project state (project name, module path, existing integrations, config scope). Older manifests without `project_name` use the generated Kong name when available, otherwise the module basename.
 2. Rejects flat-mode projects — flat projects do not support integrations.
 3. Merges the requested integrations with those already enabled.
 4. Re-renders only the two integration-affected templates.
@@ -312,7 +316,8 @@ without a matching manifest entry is also a conflict.
 | State | Default behavior | With `--force` |
 |-------|-----------------|----------------|
 | File does not exist | Create | Create |
-| File exists, hash matches manifest | Overwrite (safe) | Overwrite |
+| Managed file, hash matches manifest | Overwrite (safe) | Overwrite |
+| File kept by `--skip-existing` | Fail with error | Overwrite with warning |
 | File exists, hash differs | Fail with error | Overwrite with warning |
 | File exists, not tracked by manifest | Fail with error | Overwrite with warning |
 

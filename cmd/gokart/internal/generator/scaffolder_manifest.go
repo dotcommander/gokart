@@ -49,6 +49,7 @@ func buildScaffoldManifest(templateRoot string, plan []plannedFile, opts ApplyOp
 		m.Integrations = meta.Integrations
 		m.Mode = meta.Mode
 		m.Module = meta.Module
+		m.ProjectName = meta.ProjectName
 		m.UseGlobal = meta.UseGlobal
 	}
 	return m, nil

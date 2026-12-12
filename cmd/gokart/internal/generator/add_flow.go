@@ -25,7 +25,7 @@ type addPlan struct {
 	ToAdd         []string
 	Data          TemplateData
 	RenderedFiles map[string][]byte
-	RenderedPaths []string
+	Writes        []plannedFile
 }
 
 func (s *Service) Add(ctx context.Context, request AddRequest, runtime Runtime) (AddResult, error) {
@@ -128,7 +128,8 @@ func planAddChanges(req addRequest, output *addCommandOutput, generatorVersion .
 	}
 	sort.Strings(renderedPaths)
 
-	if err := classifyRenderedFiles(req, manifest, renderedPaths, output); err != nil {
+	writes, err := planRewrites(req, manifest, renderedPaths, renderedFiles, output)
+	if err != nil {
 		return nil, err
 	}
 
@@ -137,7 +138,7 @@ func planAddChanges(req addRequest, output *addCommandOutput, generatorVersion .
 		ToAdd:         toAdd,
 		Data:          data,
 		RenderedFiles: renderedFiles,
-		RenderedPaths: renderedPaths,
+		Writes:        writes,
 	}, nil
 }
 
@@ -168,26 +169,44 @@ func classifyRequestedIntegrations(requested []string, current *manifestIntegrat
 	return toAdd
 }
 
-func classifyRenderedFiles(req addRequest, manifest *scaffoldManifest, paths []string, output *addCommandOutput) error {
-	for _, relPath := range paths {
-		switch checkFileSafety(req.Dir, relPath, manifest) {
-		case fileSafetyCreate:
-			output.FilesCreated = append(output.FilesCreated, relPath)
-		case fileSafetySafe:
-			output.FilesOverwritten = append(output.FilesOverwritten, relPath)
-		case fileSafetyConflict:
-			if !req.Force {
-				return &OperationError{Kind: ErrorExistingFileConflict, Conflicts: []string{relPath}, Err: fmt.Errorf("file %s has been modified (use --force to overwrite)", relPath)}
-			}
-			output.FilesOverwritten = append(output.FilesOverwritten, relPath)
-			output.Warnings = append(output.Warnings, "force-overwriting modified file: "+relPath)
+func planRewrites(req addRequest, manifest *scaffoldManifest, paths []string, files map[string][]byte, output *addCommandOutput) ([]plannedFile, error) {
+	writes := make([]plannedFile, 0, len(paths))
+	for _, path := range paths {
+		file, err := planRewrite(req.Dir, path, files[path])
+		if err != nil {
+			return nil, wrapAddFlowError(err, ErrorScaffoldFailed)
 		}
+		if file.Action == planActionCreate {
+			output.FilesCreated = append(output.FilesCreated, path)
+		} else {
+			if err := approveRewrite(file, manifest, req.Force, &output.Warnings); err != nil {
+				return nil, err
+			}
+			output.FilesOverwritten = append(output.FilesOverwritten, path)
+		}
+		writes = append(writes, file)
 	}
+	return writes, nil
+}
+
+func planRewrite(dir, path string, data []byte) (plannedFile, error) {
+	file, _, err := planDestination(dir, filepath.FromSlash(path), data, ExistingFilePolicyOverwrite)
+	return file, err
+}
+
+func approveRewrite(file plannedFile, manifest *scaffoldManifest, force bool, warnings *[]string) error {
+	if managedContentMatches(manifest, file) {
+		return nil
+	}
+	if !force {
+		return &OperationError{Kind: ErrorExistingFileConflict, Conflicts: []string{file.RelPath}, Err: fmt.Errorf("file %s has been modified (use --force to overwrite)", file.RelPath)}
+	}
+	*warnings = append(*warnings, "force-overwriting modified file: "+file.RelPath)
 	return nil
 }
 
 func (s *Service) applyAddChanges(ctx context.Context, req addRequest, plan *addPlan, output *addCommandOutput, runtime Runtime) error {
-	journal, err := applyAddFileWrites(req, plan)
+	journal, err := applyAddFileWrites(req.Dir, plan.Writes)
 	if err != nil {
 		return err
 	}
@@ -225,16 +244,13 @@ func (s *Service) applyAddChanges(ctx context.Context, req addRequest, plan *add
 	return nil
 }
 
-func applyAddFileWrites(req addRequest, plan *addPlan) (*applyJournal, error) {
-	journal, err := beginApplyJournal(req.Dir)
+func applyAddFileWrites(dir string, writes []plannedFile) (*applyJournal, error) {
+	journal, err := beginApplyJournal(dir)
 	if err != nil {
 		return nil, wrapAddFlowError(fmt.Errorf("begin add journal: %w", err), ErrorScaffoldFailed)
 	}
-	for _, relPath := range plan.RenderedPaths {
-		path := filepath.Join(req.Dir, relPath)
-		if err := journal.writePath(path, plan.RenderedFiles[relPath]); err != nil {
-			return nil, wrapAddFlowError(journal.rollbackWithError(fmt.Errorf("write %s: %w", relPath, err)), ErrorScaffoldFailed)
-		}
+	if err := applyPlanWrites(writes, &ApplyResult{}, journal, "", ApplyOptions{SkipManifest: true}); err != nil {
+		return nil, wrapAddFlowError(journal.rollbackWithError(err), ErrorScaffoldFailed)
 	}
 	return journal, nil
 }

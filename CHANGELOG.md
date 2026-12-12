@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.20.0 (2026-12-12)
+
+### Changed
+- File logs now use a per-user directory. Update log readers to use `logger.Path(appName)`. Old files stay in place. The logger rejects unsafe links and ownership.
+- Keep one open and one idle connection for private SQLite memory databases. For multiple connections, use a named memory URI with `cache=shared`. Backups reject destinations that alias live database files.
+- The full-service example pages users by ID. Pass `after` and `limit` to request up to 100 users at a time.
+
+### Fixed
+- Keep the project lock through dependency setup and verification. Preserve project names and user-owned SQLite fixtures on `gokart add`. Check for edits before rewriting files and reject linked recovery journals.
+- Generated apps create private global config files without replacing existing files. Generated SQLite apps keep `:memory:` connections alive.
+- Let cache callers stop waiting for a shared fill without canceling it. HTTP retries close discarded responses without waiting for stalled bodies, which can reduce connection reuse.
+
 ## v0.19.1 (2026-12-12)
 
 ### Added

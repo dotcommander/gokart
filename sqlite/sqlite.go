@@ -81,7 +81,7 @@ type EffectiveConfig struct {
 }
 
 func DefaultConfig(path string) Config {
-	mode := modeForPath(path)
+	mode, _, _ := sqlitePathMode(path)
 	lifetime := time.Hour
 	if mode == ModeMemory {
 		lifetime = 0
@@ -113,9 +113,13 @@ func ResolveConfig(cfg Config) (EffectiveConfig, error) {
 	if cfg.Path == "" {
 		return EffectiveConfig{}, fmt.Errorf("resolve sqlite config: empty path")
 	}
+	pathMode, shared, err := sqlitePathMode(cfg.Path)
+	if err != nil {
+		return EffectiveConfig{}, fmt.Errorf("resolve sqlite config: %w", err)
+	}
 	mode := cfg.Mode
 	if mode == "" {
-		mode = modeForPath(cfg.Path)
+		mode = pathMode
 	}
 	if mode != ModeReadWrite && mode != ModeReadOnly && mode != ModeImmutable && mode != ModeMemory {
 		return EffectiveConfig{}, fmt.Errorf("resolve sqlite config: unsupported mode %q", mode)
@@ -132,8 +136,7 @@ func ResolveConfig(cfg Config) (EffectiveConfig, error) {
 	if !validJournalMode(cfg.JournalMode) || !validSynchronousMode(cfg.Synchronous) {
 		return EffectiveConfig{}, fmt.Errorf("resolve sqlite config: unsupported pragma value")
 	}
-	isMemory := cfg.Path == ":memory:" || strings.HasPrefix(cfg.Path, "file:") && strings.Contains(cfg.Path, "mode=memory")
-	if (mode == ModeMemory) != isMemory {
+	if (mode == ModeMemory) != (pathMode == ModeMemory) {
 		return EffectiveConfig{}, fmt.Errorf("resolve sqlite config: memory mode and path disagree")
 	}
 	if mode == ModeMemory && cfg.ConnMaxLifetime > 0 {
@@ -167,8 +170,8 @@ func ResolveConfig(cfg Config) (EffectiveConfig, error) {
 	if idle == 0 {
 		idle = 1
 	}
-	if cfg.Path == ":memory:" && (open != 1 || idle != 1) {
-		return EffectiveConfig{}, fmt.Errorf("resolve sqlite config: :memory: requires one open and idle connection")
+	if mode == ModeMemory && !shared && (open != 1 || idle != 1) {
+		return EffectiveConfig{}, fmt.Errorf("resolve sqlite config: private memory requires one open and idle connection")
 	}
 	return EffectiveConfig{mode, cfg.BusyTimeout, cfg.ForeignKeys, journal, syncMode, cache, cfg.MmapSizeBytes, open, idle}, nil
 }
@@ -245,11 +248,12 @@ func buildEffectiveDSN(cfg Config, e EffectiveConfig) string {
 	}
 	p = append(p, "_pragma=temp_store(MEMORY)")
 	if e.Mode == ModeMemory && strings.HasPrefix(cfg.Path, "file:") {
+		uri, _, _ := strings.Cut(cfg.Path, "#")
 		sep := "?"
-		if strings.Contains(cfg.Path, "?") {
+		if strings.Contains(uri, "?") {
 			sep = "&"
 		}
-		return cfg.Path + sep + strings.Join(p, "&")
+		return uri + sep + strings.Join(p, "&")
 	}
 	return "file:" + escapeSQLitePath(cfg.Path) + "?" + strings.Join(p, "&")
 }
@@ -262,12 +266,6 @@ func escapeSQLitePath(path string) string {
 		parts[i] = url.PathEscape(parts[i])
 	}
 	return strings.Join(parts, "/")
-}
-func modeForPath(path string) Mode {
-	if path == ":memory:" || strings.HasPrefix(path, "file:") && strings.Contains(path, "mode=memory") {
-		return ModeMemory
-	}
-	return ModeReadWrite
 }
 func validJournalMode(v JournalMode) bool {
 	switch v {

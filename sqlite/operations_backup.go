@@ -46,6 +46,14 @@ func VacuumInto(ctx context.Context, db *sql.DB, destination string) error {
 	if destination == "" {
 		return fmt.Errorf("vacuum into: destination is required")
 	}
+	return vacuumInto(ctx, db, destination)
+}
+
+type vacuumExecutor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func vacuumInto(ctx context.Context, db vacuumExecutor, destination string) error {
 	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", destination); err != nil {
 		return fmt.Errorf("vacuum into %q: %w", destination, err)
 	}
@@ -73,10 +81,17 @@ func Backup(ctx context.Context, db *sql.DB, destination string, opts BackupOpti
 		return fmt.Errorf("backup: create temporary sibling: %w", err)
 	}
 	tempPath := temporary.Name()
-	temporary.Close()
-	os.Remove(tempPath)
 	defer os.Remove(tempPath)
-	if err := VacuumInto(ctx, db, tempPath); err != nil {
+	// VACUUM INTO accepts an empty file. Keep CreateTemp's private inode.
+	if err := temporary.Close(); err != nil {
+		return fmt.Errorf("backup: close temporary sibling: %w", err)
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("backup: acquire connection: %w", err)
+	}
+	defer conn.Close()
+	if err := vacuumInto(ctx, conn, tempPath); err != nil {
 		return fmt.Errorf("backup: %w", err)
 	}
 	checkDB, err := OpenImmutable(ctx, tempPath)
@@ -95,6 +110,9 @@ func Backup(ctx context.Context, db *sql.DB, destination string, opts BackupOpti
 		return fmt.Errorf("backup: quick check failed: %v", result.Messages)
 	}
 	if opts.Overwrite {
+		if err := checkBackupDestination(ctx, conn, destination); err != nil {
+			return fmt.Errorf("backup: %w", err)
+		}
 		if err := os.Rename(tempPath, destination); err != nil {
 			return fmt.Errorf("backup: publish: %w", err)
 		}
@@ -104,4 +122,44 @@ func Backup(ctx context.Context, db *sql.DB, destination string, opts BackupOpti
 		return fmt.Errorf("backup: publish: %w", err)
 	}
 	return os.Remove(tempPath)
+}
+
+// ATTACH is connection-local. Inspect the same connection that ran VACUUM.
+func checkBackupDestination(ctx context.Context, conn *sql.Conn, destination string) error {
+	target, err := os.Stat(destination)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect destination: %w", err)
+	}
+	absolute, err := filepath.Abs(destination)
+	if err != nil {
+		return fmt.Errorf("resolve destination: %w", err)
+	}
+	rows, err := conn.QueryContext(ctx, "PRAGMA database_list")
+	if err != nil {
+		return fmt.Errorf("list databases: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var seq int
+		var name, path string
+		if err := rows.Scan(&seq, &name, &path); err != nil {
+			return fmt.Errorf("read database list: %w", err)
+		}
+		if path == "" {
+			continue
+		}
+		if absolute == path {
+			return fmt.Errorf("destination is live database %q: %s", name, destination)
+		}
+		if target != nil {
+			source, err := os.Stat(path)
+			if err != nil {
+				return fmt.Errorf("inspect database %q: %w", name, err)
+			}
+			if os.SameFile(source, target) {
+				return fmt.Errorf("destination aliases live database %q: %s", name, destination)
+			}
+		}
+	}
+	return rows.Err()
 }

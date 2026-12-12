@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"math/rand"
 	"net/http"
@@ -95,6 +94,12 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	var err error
 	attemptReq := req
 	for attempt := 1; attempt <= attempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			if attemptReq.Body != nil {
+				_ = attemptReq.Body.Close()
+			}
+			return nil, err
+		}
 		var resp *http.Response
 		resp, err = next.RoundTrip(attemptReq)
 		if err == nil && resp != nil && !ShouldRetryHTTP(resp, nil) {
@@ -111,10 +116,16 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return resp, err
 		}
 		if resp != nil && resp.Body != nil {
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+			// Even a one-byte drain can stall indefinitely after the headers.
 			_ = resp.Body.Close()
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if err := t.sleep(ctx, wait); err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		attemptReq = req.Clone(ctx)

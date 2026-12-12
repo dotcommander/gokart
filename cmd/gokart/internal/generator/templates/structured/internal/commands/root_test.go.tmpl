@@ -5,6 +5,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	{{- if and .UseGlobal .HasIntegrations }}
+	"os"
+	"path/filepath"
+	{{- end }}
 	"strings"
 	"testing"
 )
@@ -54,6 +58,46 @@ func TestGreetPropagatesOutputFailure(t *testing.T) {
 		t.Fatalf("execute() error = %v, want %v", err, want)
 	}
 }
+{{- if and .UseGlobal .HasIntegrations }}
+
+func TestGlobalConfigPrecedence(t *testing.T) {
+	t.Parallel()
+	work, user, system := t.TempDir(), t.TempDir(), t.TempDir()
+	check := func(explicit, want string) {
+		t.Helper()
+		v, err := loadConfig(CLI{Config: explicit}, work, user, system)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := v.ConfigFileUsed(); got != want || !v.InConfig("marker") {
+			t.Fatalf("loaded %q, want marker from %q", got, want)
+		}
+	}
+	for _, path := range []string{
+		filepath.Join(user, "{{.Name}}", "config.yaml"),
+		filepath.Join(system, "{{.Name}}", "{{.Name}}.yaml"),
+		filepath.Join(user, "{{.Name}}", "{{.Name}}.yaml"),
+		filepath.Join(work, "{{.Name}}.yaml"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("marker: true\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if filepath.Base(path) == "config.yaml" && filepath.Dir(path) == filepath.Join(system, "{{.Name}}") {
+			// For an app named config, the bootstrap is also the user app file.
+			continue
+		}
+		check("", path)
+	}
+	explicit := filepath.Join(system, "{{.Name}}", "{{.Name}}.yaml")
+	check(explicit, explicit)
+	if _, err := loadConfig(CLI{Config: filepath.Join(work, "missing.yaml")}, work, user, system); err == nil {
+		t.Fatal("missing explicit config silently fell back")
+	}
+}
+{{- end }}
 
 type errorWriter struct {
 	err error

@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -35,53 +35,71 @@ func beginApplyJournal(targetRoot string) (*applyJournal, error) {
 
 func recoverPendingJournals(targetRoot string) error {
 	txDir := filepath.Join(targetRoot, ".gokart", "tx")
-	entries, err := os.ReadDir(txDir)
+	if err := ensureNoSymlinkFromRoot(targetRoot, txDir); err != nil {
+		return fmt.Errorf("unsafe journal directory: %w", err)
+	}
+	root, err := os.OpenRoot(targetRoot)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("list scaffold journals in %s: %w", filepath.ToSlash(txDir), err)
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	dir, err := root.OpenRoot(filepath.Join(".gokart", "tx"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open journal directory: %w", err)
+	}
+	defer func() { _ = dir.Close() }()
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return fmt.Errorf("list scaffold journals: %w", err)
 	}
 	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
+		if filepath.Ext(entry.Name()) != ".json" {
 			continue
 		}
-		if err := recoverSingleJournal(txDir, targetRoot, entry); err != nil {
+		if err := recoverSingleJournal(dir, targetRoot, entry.Name()); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func recoverSingleJournal(journalDir, targetRoot string, entry os.DirEntry) error {
-	journalPath := filepath.Join(journalDir, entry.Name())
-	journal, err := loadApplyJournal(journalPath)
+func recoverSingleJournal(dir *os.Root, targetRoot, name string) error {
+	info, err := dir.Lstat(name)
 	if err != nil {
-		return fmt.Errorf("load scaffold journal %s: %w", entry.Name(), err)
+		return fmt.Errorf("inspect journal %s: %w", name, err)
 	}
-	journal.State.TargetRoot = targetRoot
-	if journal.State.Completed {
-		if err := journal.cleanup(); err != nil {
-			return fmt.Errorf("cleanup completed scaffold journal %s: %w", entry.Name(), err)
-		}
-		return nil
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("journal %s is not a regular file", name)
 	}
-
-	if err := journal.rollback(); err != nil {
-		var mismatch *journalRecoveryMismatchError
-		if errors.As(err, &mismatch) {
-			return fmt.Errorf("recovery blocked for unfinished scaffold journal %s: %w (reconcile changed files before retrying)", entry.Name(), err)
+	data, err := dir.ReadFile(name)
+	if err != nil {
+		return fmt.Errorf("read journal %s: %w", name, err)
+	}
+	journal, err := decodeApplyJournal(data, targetRoot)
+	if err != nil {
+		return fmt.Errorf("load scaffold journal %s: %w", name, err)
+	}
+	// Restoration is idempotent. A crash before unlink simply rechecks the
+	// original state. Never reopen the journal by its unpinned absolute path.
+	if !journal.State.Completed {
+		if err := journal.restoreOriginals(); err != nil {
+			var mismatch *journalRecoveryMismatchError
+			if errors.As(err, &mismatch) {
+				return fmt.Errorf("recovery blocked for unfinished scaffold journal %s: %w (reconcile changed files before retrying)", name, err)
+			}
+			return fmt.Errorf("recover unfinished scaffold journal %s: %w", name, err)
 		}
-		return fmt.Errorf("recover unfinished scaffold journal %s: %w", entry.Name(), err)
+	}
+	if err := dir.Remove(name); err != nil {
+		return fmt.Errorf("remove recovered journal %s: %w", name, err)
 	}
 	return nil
 }
 
-func loadApplyJournal(path string) (*applyJournal, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read journal file: %w", err)
-	}
+func decodeApplyJournal(data []byte, targetRoot string) (*applyJournal, error) {
 	var state applyJournalState
 	if err := json.Unmarshal(data, &state); err != nil {
 		return nil, fmt.Errorf("decode journal file: %w", err)
@@ -105,10 +123,6 @@ func loadApplyJournal(path string) (*applyJournal, error) {
 	if state.Version != applyJournalVersion {
 		return nil, fmt.Errorf("unsupported journal version %d", state.Version)
 	}
-	if strings.TrimSpace(state.TargetRoot) == "" {
-		txDir := filepath.Dir(path)
-		gokartDir := filepath.Dir(txDir)
-		state.TargetRoot = filepath.Dir(gokartDir)
-	}
-	return &applyJournal{Path: path, State: state}, nil
+	state.TargetRoot = targetRoot
+	return &applyJournal{State: state}, nil
 }

@@ -15,14 +15,11 @@ import (
 
 // App builds CLI applications with sensible defaults.
 type App struct {
-	name        string
-	version     string
-	description string
-	root        *cobra.Command
-	viper       *viper.Viper
-	configFile  string
-	configName  string
-	envPrefix   string
+	name       string
+	root       *cobra.Command
+	viper      *viper.Viper
+	configFile string
+	configName string
 }
 
 // NewApp creates a new CLI application builder.
@@ -42,9 +39,8 @@ type App struct {
 //	}
 func NewApp(name, version string) *App {
 	app := &App{
-		name:    name,
-		version: version,
-		viper:   viper.New(),
+		name:  name,
+		viper: viper.New(),
 	}
 
 	app.root = &cobra.Command{
@@ -60,7 +56,6 @@ func NewApp(name, version string) *App {
 
 // WithDescription sets the app description.
 func (a *App) WithDescription(desc string) *App {
-	a.description = desc
 	a.root.Short = desc
 	return a
 }
@@ -85,7 +80,6 @@ func (a *App) WithConfigName(name string) *App {
 
 // WithEnvPrefix sets the environment variable prefix.
 func (a *App) WithEnvPrefix(prefix string) *App {
-	a.envPrefix = prefix
 	a.viper.SetEnvPrefix(prefix)
 	a.viper.AutomaticEnv()
 	a.viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))

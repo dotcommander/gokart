@@ -53,7 +53,9 @@ value, err := c.Remember(ctx, "report:daily", time.Hour, func() (interface{}, er
 })
 ```
 
-`Remember` checks Redis, collapses concurrent misses in this process with `singleflight`, computes once, and stores the string representation. `RememberJSON` performs the same pattern for JSON and unmarshals into the destination.
+`Remember` checks Redis and coalesces concurrent misses per cache instance and key. The first caller rechecks Redis, runs the loader synchronously on a miss, and stores the string representation. `RememberJSON` coalesces misses separately and decodes the shared JSON bytes into each caller’s own destination.
+
+A waiting caller can cancel its context and return without stopping the fill. The first caller’s context controls Redis operations during the fill. For a cancelable loader, capture that context in the callback.
 
 Use `IsNil(err)` to recognize a go-redis cache miss.
 

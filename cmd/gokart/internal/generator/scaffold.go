@@ -101,6 +101,7 @@ func ScaffoldStructured(dir, name, module string, useSQLite, usePostgres, useAI,
 }
 
 func applyScaffoldSpec(spec scaffoldSpec, opts ApplyOptions) (*ApplyResult, error) {
+	spec.Metadata.ProjectName = spec.Data.Name
 	opts.ManifestMetadata = &spec.Metadata
 	return Apply(templates, spec.TemplateRoot, spec.Dir, spec.Data, opts)
 }

@@ -24,6 +24,7 @@ type ApplyOptions struct {
 	SkipManifest       bool
 	GeneratorVersion   string
 	ManifestMetadata   *scaffoldManifestMetadata
+	afterPublish       func(*ApplyResult) error // before releasing the mutation guard
 }
 
 // ApplyResult summarizes what the scaffolder did (or would do, in dry-run mode).
@@ -176,6 +177,7 @@ type scaffoldManifest struct {
 	Integrations       *manifestIntegrations  `json:"integrations,omitempty"`
 	Mode               string                 `json:"mode,omitempty"`
 	Module             string                 `json:"module,omitempty"`
+	ProjectName        string                 `json:"project_name,omitempty"`
 	UseGlobal          *bool                  `json:"use_global,omitempty"`
 }
 
@@ -195,6 +197,7 @@ type manifestIntegrations struct {
 }
 
 type scaffoldManifestMetadata struct {
+	ProjectName  string
 	Integrations *manifestIntegrations
 	Mode         string
 	Module       string
