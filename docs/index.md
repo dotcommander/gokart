@@ -1,13 +1,9 @@
 # GoKart documentation
 
-Install the tagged CLI:
-
-```bash
-go install github.com/dotcommander/gokart/cmd/gokart@v0.17.0
-gokart new tvguide --example
-```
-
-GoKart supplies small infrastructure modules and a generator, while the generated application remains ordinary Go that you own.
+- **New CLI** — [Install GoKart and run a greeting](../README.md#start), then [choose a layout](../README.md#pick-your-shape).
+- **Existing Go project** — [Choose a module](../README.md#packages) and install it with `go get`. You can skip the generator.
+- **Existing scaffold** — [Add integrations](components/generator.md) or [resolve file conflicts](generated-code.md).
+- **Upgrading** — Read the [release notes](../CHANGELOG.md) and [migration guide](../MIGRATION.md).
 
 ## Newcomer path
 

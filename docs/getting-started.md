@@ -1,12 +1,11 @@
 # Build a TV guide CLI
 
-Install the tagged CLI:
+Use Go 1.26 or newer. Follow the [PATH instructions](../README.md#start) if your shell cannot find `gokart`.
 
 ```bash
-go install github.com/dotcommander/gokart/cmd/gokart@v0.17.0
+go install github.com/dotcommander/gokart/cmd/gokart@v0.20.1
 gokart new tvguide --example
 cd tvguide
-go run . greet --name World
 ```
 
 You now have a small, verified CLI in one package. This tutorial turns the
@@ -26,9 +25,12 @@ go test ./...
 go run . greet --name World
 ```
 
-## 2. Rename `greet` to `now`
+## 2. Replace the greeting with a schedule
 
-In `main.go`, rename the root field and command type:
+In `main.go`, add `"strings"` and `"text/tabwriter"` to the import block.
+Keep the existing `io` import. Replace everything from `type CLI struct`
+up to, but excluding, `func run(` with this block. This replaces both
+`GreetCommand` and its method. Leave `run` and `main` unchanged.
 
 ```go
 type CLI struct {
@@ -36,20 +38,6 @@ type CLI struct {
 	Now     NowCommand       `cmd:"" help:"Show programs airing now."`
 }
 
-type NowCommand struct{}
-```
-
-The CLI now reads naturally:
-
-```bash
-go run . now
-```
-
-## 3. Introduce a schedule
-
-Represent each listing with a small value and keep the tutorial data fixed:
-
-```go
 type Program struct {
 	Channel string
 	Starts  string
@@ -61,38 +49,7 @@ var schedule = []Program{
 	{Channel: "WGBX", Starts: "8:00 PM", Title: "The Great British Bake Off"},
 	{Channel: "WCVB", Starts: "8:30 PM", Title: "Chronicle"},
 }
-```
 
-Fixture data keeps output and tests repeatable. Loading real listings is a
-separate integration decision.
-
-## 4. Render with `text/tabwriter`
-
-Use the standard library to align columns without owning terminal layout code:
-
-```go
-func writePrograms(w io.Writer, programs []Program) error {
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "CHANNEL\tSTARTS\tPROGRAM"); err != nil {
-		return err
-	}
-	for _, program := range programs {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\n", program.Channel, program.Starts, program.Title); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
-}
-```
-
-Return writer errors. A CLI can then report a closed pipe or failed redirected
-write instead of silently claiming success.
-
-## 5. Add `--channel`
-
-Add an optional filter to `NowCommand` and keep the selection logic explicit:
-
-```go
 type NowCommand struct {
 	Channel string `short:"c" help:"Only show this channel."`
 }
@@ -117,37 +74,48 @@ func programsForChannel(programs []Program, channel string) []Program {
 	}
 	return selected
 }
+
+func writePrograms(w io.Writer, programs []Program) error {
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	if _, err := fmt.Fprintln(tw, "CHANNEL\tSTARTS\tPROGRAM"); err != nil {
+		return err
+	}
+	for _, program := range programs {
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\n", program.Channel, program.Starts, program.Title); err != nil {
+			return err
+		}
+	}
+	return tw.Flush()
+}
 ```
 
-Remove the generated `Name` and `Loud` fields and the greeting body. Add
-`io`, `strings`, and `text/tabwriter` to the existing imports. Keep the generated
-`run` and `main` functions unchanged.
-
-The complete implementation is compiled in
-[`examples/cli-app/main.go`](../examples/cli-app/main.go). Its command filters
-case-insensitively and returns an error when a requested channel has no listing.
+Kong maps the `Now` field to the `now` command. Without a filter it prints
+all three listings. With `--channel` it matches channels regardless of case.
+Returning the error from `Flush` lets the caller detect a failed write.
 
 ```bash
+go run . now
 go run . now --channel WGBH
 ```
 
-Expected output:
+The second command prints
 
 ```text
 CHANNEL  STARTS   PROGRAM
 WGBH     8:00 PM  Nature: Wild Coast
 ```
 
-## 6. Test arguments and output directly
+## 3. Update the command tests
 
-Keep `main` as the process boundary. Replace the generated greeting test with a
-command-boundary test:
+Replace the **entire** contents of `main_test.go`. The generated greeting
+and writer tests both invoke the old command.
 
 ```go
 package main
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -162,20 +130,26 @@ func TestRunFiltersByChannel(t *testing.T) {
 		t.Fatalf("unexpected output:\n%s", got)
 	}
 }
+
+type brokenWriter struct{ err error }
+
+func (w brokenWriter) Write([]byte) (int, error) { return 0, w.err }
+
+func TestNowReportsWriteFailure(t *testing.T) {
+	want := errors.New("write failed")
+	err := run(t.Context(), []string{"now"}, brokenWriter{want}, &bytes.Buffer{})
+	if !errors.Is(err, want) {
+		t.Fatalf("got %v, want %v", err, want)
+	}
+}
 ```
 
-The repository example also covers no-argument usage, invalid commands, full
-dispatch, exact filtered output, and writer failures. From a GoKart source
-checkout, run it independently:
+For more cases, see the [complete application](../examples/cli-app/main.go)
+and its [tests](../examples/cli-app/main_test.go).
 
-```bash
-cd examples/cli-app
-GOWORK=off go test ./...
-```
+## 4. Test and build
 
-## 7. Build the named binary
-
-Back in the generated `tvguide` directory:
+From the `tvguide` directory, run
 
 ```bash
 go test ./...
@@ -187,7 +161,7 @@ go build -o tvguide .
 Flat projects build from `.`. Structured projects use `./cmd`, but this tutorial
 stays with the default single-package layout.
 
-## 8. Choose the next input boundary
+## 5. Choose the next input boundary
 
 Keep `Program` and `writePrograms` unchanged while replacing only the fixture
 loader.
@@ -213,6 +187,6 @@ resp, err := client.Do(req)
 
 Provider selection, credentials, licensing, caching, and live listings are
 intentionally outside this beginner path. When the CLI needs managed
-integrations, start that project with `--structured`; see the
+integrations, start that project with `--structured`. See the
 [generator reference](components/generator.md) and the separate
 [SQLite CLI tutorial](sqlite-cli.md).

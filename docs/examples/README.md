@@ -1,6 +1,6 @@
 # Examples
 
-Runnable examples use the current `v0.17.0` package boundaries. Offline examples run anywhere; examples marked **(needs service)** require PostgreSQL and/or Redis.
+Runnable examples use the modules listed in each example’s go.mod. Offline examples run anywhere; examples marked **(needs service)** require PostgreSQL and/or Redis.
 
 ```bash
 go run docs/examples/logger/main.go
