@@ -217,6 +217,8 @@ func (c *Cache) Remember(ctx context.Context, key string, ttl time.Duration, fn 
 		// Double-check cache after acquiring the flight
 		if val, err := c.client.Get(ctx, c.Key(key)).Result(); err == nil {
 			return val, nil
+		} else if err != redis.Nil {
+			return nil, err
 		}
 
 		fnResult, fnErr := fn()
@@ -278,6 +280,8 @@ func (c *Cache) RememberJSON(ctx context.Context, key string, ttl time.Duration,
 		// Double-check cache
 		if data, err := c.client.Get(ctx, c.Key(key)).Bytes(); err == nil {
 			return data, nil
+		} else if err != redis.Nil {
+			return nil, err
 		}
 
 		fnResult, fnErr := fn()

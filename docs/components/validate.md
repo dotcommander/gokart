@@ -52,11 +52,11 @@ if err := v.Struct(input); err != nil {
 }
 ```
 
-`ValidationErrors` returns `nil` for errors that are not `validator.ValidationErrors`. It supplies dedicated messages for `required`, `notblank`, `email`, `url`, `uuid`, `min`, `max`, `gte`, `lte`, and `oneof`; other tags use `failed <tag> validation`.
+`ValidationErrors` returns `nil` for errors that are not `validator.ValidationErrors`. Unique field names keep their short keys. Repeated field names use full validator namespaces, including the root type when named. It supplies dedicated messages for `required`, `notblank`, `email`, `url`, `uuid`, `min`, `max`, `gte`, `lte`, and `oneof`; other tags use `failed <tag> validation`.
 
 ## Bind and validate
 
-`BindAndValidate` first calls the bounded JSON binder, then validates the destination. A syntax or size error is returned as `err`; field failures are returned in the map.
+`BindAndValidate` first calls the bounded JSON binder, then validates the destination. A syntax or size error is returned as `err`; field failures are returned in the map. Keys follow the input fields, such as `email`, `billing.email`, and `recipients[0].email`, regardless of which other fields fail.
 
 ## See also
 

@@ -82,7 +82,11 @@ type EffectiveConfig struct {
 
 func DefaultConfig(path string) Config {
 	mode := modeForPath(path)
-	return Config{Path: path, Mode: mode, WALMode: mode == ModeReadWrite, BusyTimeout: DefaultBusyTimeout, MaxOpenConns: 1, MaxIdleConns: 1, ConnMaxLifetime: time.Hour, ForeignKeys: true, CacheSizeKB: DefaultCacheSizeKB}
+	lifetime := time.Hour
+	if mode == ModeMemory {
+		lifetime = 0
+	}
+	return Config{Path: path, Mode: mode, WALMode: mode == ModeReadWrite, BusyTimeout: DefaultBusyTimeout, MaxOpenConns: 1, MaxIdleConns: 1, ConnMaxLifetime: lifetime, ForeignKeys: true, CacheSizeKB: DefaultCacheSizeKB}
 }
 
 func ReadOnlyConfig() Config {
@@ -131,6 +135,9 @@ func ResolveConfig(cfg Config) (EffectiveConfig, error) {
 	isMemory := cfg.Path == ":memory:" || strings.HasPrefix(cfg.Path, "file:") && strings.Contains(cfg.Path, "mode=memory")
 	if (mode == ModeMemory) != isMemory {
 		return EffectiveConfig{}, fmt.Errorf("resolve sqlite config: memory mode and path disagree")
+	}
+	if mode == ModeMemory && cfg.ConnMaxLifetime > 0 {
+		return EffectiveConfig{}, fmt.Errorf("resolve sqlite config: memory mode requires zero connection lifetime")
 	}
 	journal := cfg.JournalMode
 	if cfg.WALMode {

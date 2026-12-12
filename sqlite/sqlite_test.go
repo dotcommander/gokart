@@ -207,3 +207,24 @@ func TestTransactionWithOptionsRejectsNilInputs(t *testing.T) {
 		t.Fatal("expected nil callback error")
 	}
 }
+
+func TestMemoryConnectionLifetime(t *testing.T) {
+	for _, path := range []string{":memory:", "file:lifetime-test?mode=memory&cache=shared"} {
+		t.Run(path, func(t *testing.T) {
+			cfg := DefaultConfig(path)
+			if cfg.ConnMaxLifetime != 0 {
+				t.Fatalf("memory lifetime = %v, want zero", cfg.ConnMaxLifetime)
+			}
+			if _, err := ResolveConfig(cfg); err != nil {
+				t.Fatalf("resolve default: %v", err)
+			}
+			cfg.ConnMaxLifetime = time.Nanosecond
+			if _, err := ResolveConfig(cfg); err == nil {
+				t.Fatal("expected positive memory lifetime to be rejected")
+			}
+		})
+	}
+	if got := DefaultConfig("app.db").ConnMaxLifetime; got != time.Hour {
+		t.Fatalf("file lifetime = %v, want one hour", got)
+	}
+}

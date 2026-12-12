@@ -80,6 +80,8 @@ func NewStandardValidator() *validator.Validate {
 }
 
 // ValidationErrors extracts field-level errors from a validation error.
+// Unique field names retain their short keys. Fields sharing a name use the
+// validator's full namespace, which can include the Go root type.
 // Returns nil if err is not a validator.ValidationErrors.
 //
 // Example:
@@ -95,11 +97,43 @@ func ValidationErrors(err error) map[string]string {
 		return nil
 	}
 
-	errors := make(map[string]string, len(ve))
+	counts := make(map[string]int, len(ve))
 	for _, fe := range ve {
-		errors[fe.Field()] = validationMessage(fe)
+		counts[fe.Field()]++
 	}
-	return errors
+
+	fields := make(map[string]string, len(ve))
+	for _, fe := range ve {
+		key := fe.Field()
+		if counts[key] > 1 {
+			key = fe.Namespace()
+		}
+		fields[key] = validationMessage(fe)
+	}
+	return fields
+}
+
+// boundValidationErrors knows the root type, so it can return stable paths
+// even for anonymous structs whose namespace starts at the first JSON field.
+func boundValidationErrors(err error, dst any) map[string]string {
+	var ve validator.ValidationErrors
+	if !errors.As(err, &ve) {
+		return nil
+	}
+	v := reflect.ValueOf(dst)
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		v = v.Elem()
+	}
+	prefix := v.Type().Name() + "."
+	fields := make(map[string]string, len(ve))
+	for _, fe := range ve {
+		key := fe.Namespace()
+		if prefix != "." {
+			key = strings.TrimPrefix(key, prefix)
+		}
+		fields[key] = validationMessage(fe)
+	}
+	return fields
 }
 
 // validationMessage returns a human-readable message for a field error.

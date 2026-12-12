@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -204,5 +205,66 @@ func TestBindJSONWithLimit_ZeroDisables(t *testing.T) {
 	}
 	if u.Name != "Alice" {
 		t.Errorf("expected Name Alice, got %q", u.Name)
+	}
+}
+
+func TestBindJSONWithLimit_RequiresOneValueAndEOF(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		limit      int64
+		wantError  bool
+		wantMax    bool
+	}{
+		{"one value with whitespace", `{}  `, 4, false, false},
+		{"second value", `{} {}`, 16, true, false},
+		{"trailing garbage", `{} x`, 16, true, false},
+		{"oversized trailing whitespace", `{}   `, 4, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.body))
+			var dst map[string]any
+			err := web.BindJSONWithLimit(r, &dst, tc.limit)
+			if (err != nil) != tc.wantError {
+				t.Fatalf("error = %v, want error %t", err, tc.wantError)
+			}
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) != tc.wantMax {
+				t.Fatalf("error = %v, want MaxBytesError %t", err, tc.wantMax)
+			}
+		})
+	}
+}
+
+func TestBoundValidationPaths(t *testing.T) {
+	type contact struct {
+		Email string `json:"email" validate:"email"`
+	}
+	type checkout struct {
+		Billing    contact   `json:"billing"`
+		Shipping   contact   `json:"shipping"`
+		Recipients []contact `json:"recipients" validate:"dive"`
+	}
+	data := `{"billing":{"email":"bad"},"shipping":{"email":"bad"},"recipients":[{"email":"bad"},{"email":"bad"}]}`
+	const message = "must be a valid email"
+	want := map[string]string{"billing.email": message, "shipping.email": message, "recipients[0].email": message, "recipients[1].email": message}
+	var named checkout
+	var anonymous struct {
+		Billing    contact   `json:"billing"`
+		Shipping   contact   `json:"shipping"`
+		Recipients []contact `json:"recipients" validate:"dive"`
+	}
+	v := web.NewStandardValidator()
+	for _, dst := range []any{&named, &anonymous} {
+		r := httptest.NewRequest("POST", "/", strings.NewReader(data))
+		got, err := web.BindAndValidate(r, v, dst)
+		if err != nil || !maps.Equal(got, want) {
+			t.Errorf("%T: fields %v, err %v", dst, got, err)
+		}
+	}
+	fields := web.ValidationErrors(v.Struct(named))
+	for key := range want {
+		if fields["checkout."+key] != message {
+			t.Errorf("standalone validation lost %q in %v", key, fields)
+		}
 	}
 }

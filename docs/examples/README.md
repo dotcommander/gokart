@@ -39,6 +39,8 @@ go run docs/examples/full-service/main.go      # (needs service) PostgreSQL + Re
 
 The cache example uses `Client` plus `Key` for ordinary Redis commands. AI generation uses the official OpenAI SDK directly and therefore has no GoKart component example.
 
+See the [application recipes](../../examples/README.md#application-recipes) for runnable concurrency, pagination, scheduled job, schema baseline, HTTP testing, and signed storage examples.
+
 ## Service composition
 
 [`full-service/main.go`](full-service/main.go) is the canonical reference for composing typed configuration, logging, PostgreSQL, Redis, HTTP routing, bounded request handling, and graceful shutdown. It requires PostgreSQL and Redis; start with the offline [SQLite CLI tutorial](../sqlite-cli.md), then use this example when the application becomes a service.

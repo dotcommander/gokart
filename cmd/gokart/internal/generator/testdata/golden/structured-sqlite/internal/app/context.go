@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -59,8 +61,19 @@ func New(ctx context.Context, appName string, v *viper.Viper) (_ *Dependencies, 
 		dbPath = filepath.Join(dbDir, "data.db")
 	}
 
+	db, err := OpenSQLite(ctx, dbPath)
+	if err != nil {
+		return nil, err
+	}
+	appCtx.DB = db
+
+	return appCtx, nil
+}
+
+// OpenSQLite opens the specified file with the application's SQLite settings.
+func OpenSQLite(ctx context.Context, dbPath string) (*sql.DB, error) {
 	// Pragmas mirror the gokart/sqlite defaults: WAL, foreign keys, 5s busy timeout.
-	dsn := "file:" + dbPath + "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=cache_size(-2000)"
+	dsn := "file:" + escapeSQLitePath(dbPath) + "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=cache_size(-2000)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
@@ -72,9 +85,18 @@ func New(ctx context.Context, appName string, v *viper.Viper) (_ *Dependencies, 
 		_ = db.Close()
 		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}
-	appCtx.DB = db
+	return db, nil
+}
 
-	return appCtx, nil
+func escapeSQLitePath(path string) string {
+	if path == ":memory:" {
+		return path
+	}
+	parts := strings.Split(filepath.ToSlash(path), "/")
+	for i := range parts {
+		parts[i] = url.PathEscape(parts[i])
+	}
+	return strings.Join(parts, "/")
 }
 
 // Close releases resources.

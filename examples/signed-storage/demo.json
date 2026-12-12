@@ -1,0 +1,12 @@
+{
+  "endpoint": "https://storage.example.test",
+  "region": "us-east-1",
+  "access_key": "LOCAL_EXAMPLE_ONLY",
+  "secret_key": "local-example-secret-not-a-real-credential",
+  "bucket": "recipe-bucket",
+  "key": "reports/hello world.txt",
+  "expiry_seconds": 900,
+  "upload_metadata": {
+    "owner": "recipe"
+  }
+}

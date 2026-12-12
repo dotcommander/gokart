@@ -129,6 +129,8 @@ type execRunner struct{}
 
 func (execRunner) Run(ctx context.Context, command Command) error {
 	cmd := exec.CommandContext(ctx, command.Name, command.Args...)
+	configureCancellation(cmd)
+	cmd.WaitDelay = time.Second
 	cmd.Dir = command.Dir
 	cmd.Stdout = command.Stdout
 	cmd.Stderr = command.Stderr

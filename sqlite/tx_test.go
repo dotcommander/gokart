@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -55,4 +56,22 @@ func TestRunTxLifecycle(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+}
+
+func TestRunTxGoexitRollsBack(t *testing.T) {
+	t.Parallel()
+	done := make(chan struct{})
+	rolledBack, committed, returned := 0, false, false
+	go func() {
+		defer close(done)
+		_ = runTx(func() (*fakeTx, error) { return &fakeTx{}, nil },
+			func(*fakeTx) error { rolledBack++; return nil },
+			func(*fakeTx) error { committed = true; return nil },
+			func(*fakeTx) error { runtime.Goexit(); return nil })
+		returned = true
+	}()
+	<-done
+	if rolledBack != 1 || committed || returned {
+		t.Fatalf("rollbacks=%d committed=%v returned=%v", rolledBack, committed, returned)
+	}
 }

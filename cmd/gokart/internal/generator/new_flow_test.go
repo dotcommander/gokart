@@ -10,32 +10,17 @@ import (
 	"testing"
 )
 
-type recordingRunner struct {
-	commands []Command
-	failAt   int
-}
-
-func (r *recordingRunner) Run(_ context.Context, command Command) error {
-	r.commands = append(r.commands, command)
-	if r.failAt > 0 && len(r.commands) == r.failAt {
-		return errors.New("runner failed")
-	}
-	return nil
-}
-
 func TestCreatePreparesDependenciesWhenVerificationDisabled(t *testing.T) {
 	t.Parallel()
-	runner := &recordingRunner{}
-	service := New(Dependencies{Runner: runner})
 	target := filepath.Join(t.TempDir(), "demo")
+	kong := goStep("get", "github.com/alecthomas/kong@v1.16.1")
+	tidy := goStep("mod", "tidy")
+	service := New(Dependencies{Runner: newScriptedRunner(t, target, kong, tidy)})
 	result, err := service.Create(context.Background(), CreateRequest{
 		Args: []string{target}, NoVerify: true, ConfigScope: configScopeAuto,
 	}, Runtime{})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if got, want := commandArgs(runner.commands), []string{"go get github.com/alecthomas/kong@v1.16.1", "go mod tidy"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("commands=%v want=%v", got, want)
 	}
 	if result.VerifyRan {
 		t.Fatal("verification unexpectedly ran")
@@ -47,18 +32,15 @@ func TestCreatePreparesDependenciesWhenVerificationDisabled(t *testing.T) {
 
 func TestCreateRunsTestsAndBuildAfterSingleDependencyPreparation(t *testing.T) {
 	t.Parallel()
-	runner := &recordingRunner{}
-	service := New(Dependencies{Runner: runner})
 	target := filepath.Join(t.TempDir(), "demo")
+	kong := goStep("get", "github.com/alecthomas/kong@v1.16.1")
+	tidy := goStep("mod", "tidy")
+	service := New(Dependencies{Runner: newScriptedRunner(t, target, kong, tidy, goStep("test", "./..."), goStep("build", "./..."))})
 	result, err := service.Create(context.Background(), CreateRequest{
 		Args: []string{target}, Example: true, ConfigScope: configScopeAuto,
 	}, Runtime{})
 	if err != nil {
 		t.Fatal(err)
-	}
-	want := []string{"go get github.com/alecthomas/kong@v1.16.1", "go mod tidy", "go test ./...", "go build ./..."}
-	if got := commandArgs(runner.commands); !reflect.DeepEqual(got, want) {
-		t.Fatalf("commands=%v want=%v", got, want)
 	}
 	if !result.VerifyRan || !result.VerifyPassed || len(result.Checks) != 4 {
 		t.Fatalf("result=%+v", result)
@@ -67,9 +49,10 @@ func TestCreateRunsTestsAndBuildAfterSingleDependencyPreparation(t *testing.T) {
 
 func TestCreateDependencyFailureIsPartialScaffoldFailure(t *testing.T) {
 	t.Parallel()
-	runner := &recordingRunner{failAt: 1}
-	service := New(Dependencies{Runner: runner})
 	target := filepath.Join(t.TempDir(), "demo")
+	kong := goStep("get", "github.com/alecthomas/kong@v1.16.1")
+	kong.err = errors.New("runner failed")
+	service := New(Dependencies{Runner: newScriptedRunner(t, target, kong)})
 	result, err := service.Create(context.Background(), CreateRequest{
 		Args: []string{target}, NoVerify: true, ConfigScope: configScopeAuto,
 	}, Runtime{})
@@ -84,26 +67,26 @@ func TestCreateDependencyFailureIsPartialScaffoldFailure(t *testing.T) {
 
 func TestVerifyOnlyTidiesTestsAndBuilds(t *testing.T) {
 	t.Parallel()
-	runner := &recordingRunner{}
-	service := New(Dependencies{Runner: runner})
 	target := t.TempDir()
+	tidy := goStep("mod", "tidy")
+	service := New(Dependencies{Runner: newScriptedRunner(t, target, tidy, goStep("test", "./..."), goStep("build", "./..."))})
 	result, err := service.Create(context.Background(), CreateRequest{
 		Args: []string{target}, VerifyOnly: true, ConfigScope: configScopeAuto,
 	}, Runtime{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"go mod tidy", "go test ./...", "go build ./..."}
-	if got := commandArgs(runner.commands); !reflect.DeepEqual(got, want) || !result.VerifyPassed {
-		t.Fatalf("commands=%v result=%+v", got, result)
+	if !result.VerifyPassed {
+		t.Fatalf("result=%+v", result)
 	}
 }
 
 func TestStructuredExampleIsImmediatelyAddCompatible(t *testing.T) {
 	t.Parallel()
-	runner := &recordingRunner{}
-	service := New(Dependencies{Runner: runner})
 	target := filepath.Join(t.TempDir(), "demo")
+	kong := goStep("get", "github.com/alecthomas/kong@v1.16.1")
+	tidy := goStep("mod", "tidy")
+	service := New(Dependencies{Runner: newScriptedRunner(t, target, kong, tidy)})
 	result, err := service.Create(context.Background(), CreateRequest{
 		Args: []string{target}, Structured: true, Example: true, NoVerify: true, ConfigScope: configScopeAuto,
 	}, Runtime{})
@@ -133,12 +116,4 @@ func TestFlatScaffoldNeverWritesManifest(t *testing.T) {
 			t.Fatalf("useGlobal=%v manifest stat error=%v", useGlobal, err)
 		}
 	}
-}
-
-func commandArgs(commands []Command) []string {
-	result := make([]string, 0, len(commands))
-	for _, command := range commands {
-		result = append(result, command.Name+" "+strings.Join(command.Args, " "))
-	}
-	return result
 }

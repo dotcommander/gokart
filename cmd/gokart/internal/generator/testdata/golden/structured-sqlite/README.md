@@ -47,7 +47,7 @@ The default SQLite database is in the user cache directory at
 ## Build and test
 
 Use `kong.Context.Stdout` for command-owned output and injected writers at the
-parser boundary. Test action code directly. Use a temporary SQLite path for database tests.
+parser boundary. Test action code directly. Use `testutil.SQLite(t)` from `internal/testutil` for a fresh database in each test. It applies the application’s SQLite settings and handles cleanup.
 
 ```bash
 go test ./...
