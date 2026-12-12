@@ -62,7 +62,7 @@ func planActionLabel(action planAction) (string, error) {
 	case planActionOverwrite:
 		return "overwrite", nil
 	case planActionSkip:
-		return "skip", nil
+		return string(ExistingFilePolicySkip), nil
 	case planActionUnchanged:
 		return "unchanged", nil
 	default:
