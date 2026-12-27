@@ -1,5 +1,15 @@
 # GoKart
 
+> **Archived:** This repository is archived and no longer maintained.
+
+## Alternatives
+
+- **[Melkeydev/go-blueprint](https://github.com/Melkeydev/go-blueprint)** — Closest direct replacement for GoKart's scaffolding side. An interactive Go CLI (also on Homebrew via `brew install go-blueprint`) that generates plain, user-owned Go projects with your choice of framework (Chi, Gin, Fiber), database driver, and extras like HTMX/Templ, Tailwind v4, Docker, GitHub Actions, and WebSockets.
+- **[mikestefanello/pagoda](https://github.com/mikestefanello/pagoda)** — Best batteries-included full-stack starter in Go, bundling Echo, Ent ORM, Gomponents, HTMX, auth/sessions, an admin panel, cache, queues, cron, auto-migrations, and a DI service container.
+- **[go-kratos/kratos-layout](https://github.com/go-kratos/kratos-layout)** — Best for production microservices, giving you HTTP + gRPC, protobuf/OpenAPI codegen, Wire DI, and layered service/biz/data packages. If you want a Laravel-style Go framework with ORM, queues, and auth, **[Goravel](https://github.com/goravel/goravel)** is another popular option.
+
+---
+
 Generate a Go CLI or use the [individual packages](#packages) in an existing application.
 Generated projects use Kong and import their dependencies directly. You can build,
 test, and edit them without GoKart.
